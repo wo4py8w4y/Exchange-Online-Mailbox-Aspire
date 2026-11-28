@@ -1,0 +1,40 @@
+@using System.Globalization
+
+@if (Buckets is null || Buckets.Count == 0)
+{
+    <p class="muted">No data available.</p>
+}
+else
+{
+    var max = Math.Max(1, Buckets.Max(b => b.Count));
+    <div style="display:grid; gap:9px;">
+        @foreach (var b in Buckets)
+        {
+            var pct = (b.Count * 100.0 / max).ToString("F1", CultureInfo.InvariantCulture);
+            var color = b.Tone switch
+            {
+                "ok" => "var(--ok)",
+                "warn" => "var(--warn)",
+                "crit" => "var(--crit)",
+                "over" => "var(--over)",
+                "unl" => "var(--unl)",
+                "info" => "var(--info)",
+                _ => "var(--muted)"
+            };
+
+            <div style="display:grid; gap:4px;">
+                <div style="display:flex; justify-content:space-between; font-size:12px;">
+                    <span>@b.Label</span>
+                    <strong>@b.Count</strong>
+                </div>
+                <div class="bar-track">
+                    <div class="bar-fill" style="width:@pct%; background:@color;"></div>
+                </div>
+            </div>
+        }
+    </div>
+}
+
+@code {
+    [Parameter] public IReadOnlyList<BucketCountDto>? Buckets { get; set; }
+}

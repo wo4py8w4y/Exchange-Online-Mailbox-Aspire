@@ -1,0 +1,14 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/MailboxDashboard.ApiService/MailboxDashboard.ApiService.csproj" />
+    <Project Path="src/MailboxDashboard.AppHost/MailboxDashboard.AppHost.csproj" />
+    <Project Path="src/MailboxDashboard.CollectorWorker/MailboxDashboard.CollectorWorker.csproj" />
+    <Project Path="src/MailboxDashboard.Core/MailboxDashboard.Core.csproj" />
+    <Project Path="src/MailboxDashboard.Infrastructure/MailboxDashboard.Infrastructure.csproj" />
+    <Project Path="src/MailboxDashboard.ServiceDefaults/MailboxDashboard.ServiceDefaults.csproj" />
+    <Project Path="src/MailboxDashboard.Web/MailboxDashboard.Web.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/MailboxDashboard.Tests/MailboxDashboard.Tests.csproj" />
+  </Folder>
+</Solution>

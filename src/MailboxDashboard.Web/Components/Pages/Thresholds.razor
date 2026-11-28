@@ -1,0 +1,141 @@
+@page "/thresholds"
+@implements IDisposable
+@inject MailboxApiClient Api
+@inject DashboardUiState UiState
+
+<PageTitle>Thresholds &amp; Alerts — Exchange Control Center</PageTitle>
+
+<section class="card">
+    <div class="card-head">
+        <div>
+            <h2>Threshold &amp; quota alert review</h2>
+            <p>Interactive warning/critical threshold filter and recorded alert state transitions</p>
+        </div>
+        <div class="filter-row">
+            <label style="font-size:12px;">Warning %: <strong>@_warn%</strong>
+                <input type="range" min="50" max="95" step="1" @bind="_warn" @bind:after="LoadAsync" />
+            </label>
+            <label style="font-size:12px;">Critical %: <strong>@_crit%</strong>
+                <input type="range" min="70" max="99" step="1" @bind="_crit" @bind:after="LoadAsync" />
+            </label>
+        </div>
+    </div>
+
+    @if (_report is not null)
+    {
+        <div class="grid grid-3" style="margin-bottom:18px;">
+            <div class="card" style="background:var(--surface-2);">
+                <div class="kpi-label">Over Quota (&ge; 100%)</div>
+                <div class="kpi-value" style="color:var(--over);">@_report.OverQuotaCount</div>
+            </div>
+            <div class="card" style="background:var(--surface-2);">
+                <div class="kpi-label">Critical (&ge; @_report.CriticalPercent%)</div>
+                <div class="kpi-value" style="color:var(--crit);">@_report.CriticalCount</div>
+            </div>
+            <div class="card" style="background:var(--surface-2);">
+                <div class="kpi-label">Warning (&ge; @_report.WarningPercent%)</div>
+                <div class="kpi-value" style="color:var(--warn);">@_report.WarningCount</div>
+            </div>
+        </div>
+
+        <div class="table-wrap">
+            <table>
+                <thead>
+                    <tr>
+                        <th>Mailbox</th>
+                        <th class="text-right">Primary GB</th>
+                        <th class="text-right">Quota GB</th>
+                        <th class="text-right">Usage %</th>
+                        <th class="text-right">Growth (GB/d)</th>
+                        <th>Status</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @if (_report.Mailboxes.Count == 0)
+                    {
+                        <tr><td colspan="6" class="muted">No mailboxes at or above @_report.WarningPercent% quota usage.</td></tr>
+                    }
+                    else
+                    {
+                        @foreach (var mb in _report.Mailboxes)
+                        {
+                            <tr>
+                                <td>
+                                    <a href="mailbox/@mb.ExchangeGuid"><strong>@mb.DisplayName</strong></a>
+                                    <div class="muted mono">@mb.PrimarySmtpAddress</div>
+                                </td>
+                                <td class="text-right mono">@mb.TotalGb.ToString("N2")</td>
+                                <td class="text-right mono">@(mb.QuotaGb?.ToString("N0") ?? "Unlimited")</td>
+                                <td class="text-right mono"><strong>@(mb.UsagePercent?.ToString("F1") ?? "-")%</strong></td>
+                                <td class="text-right mono">@(mb.LifetimeGbPerDay?.ToString("F4") ?? "N/A")</td>
+                                <td><StatusBadge Value="@mb.HealthStatus" /></td>
+                            </tr>
+                        }
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+</section>
+
+@if (_report is not null && _report.AlertStates.Count > 0)
+{
+    <section class="card">
+        <div class="card-head">
+            <div>
+                <h2>Tracked alert state transitions (@_report.AlertStates.Count)</h2>
+                <p>State-machine tracking prevents duplicate notifications until severity escalates or resolves</p>
+            </div>
+        </div>
+        <div class="table-wrap">
+            <table>
+                <thead>
+                    <tr>
+                        <th>Mailbox</th>
+                        <th>Severity</th>
+                        <th class="text-right">Last Usage %</th>
+                        <th>Last Transition (UTC)</th>
+                        <th>Last Evaluated (UTC)</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var a in _report.AlertStates.Take(30))
+                    {
+                        <tr>
+                            <td>
+                                <a href="mailbox/@a.ExchangeGuid">@a.DisplayName</a>
+                                <div class="muted mono">@a.PrimarySmtpAddress</div>
+                            </td>
+                            <td><StatusBadge Value="@a.LastSeverity" /></td>
+                            <td class="text-right mono">@(a.LastUsagePercent?.ToString("F1") ?? "-")%</td>
+                            <td class="mono">@a.LastTransitionUtc.ToString("yyyy-MM-dd HH:mm")</td>
+                            <td class="mono">@a.LastEvaluatedUtc.ToString("yyyy-MM-dd HH:mm")</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    </section>
+}
+
+@code {
+    private ThresholdReportResponse? _report;
+    private double _warn = 85;
+    private double _crit = 94;
+
+    protected override async Task OnInitializedAsync()
+    {
+        UiState.OnChange += HandleChange;
+        await LoadAsync();
+    }
+
+    private void HandleChange() => _ = InvokeAsync(async () => { await LoadAsync(); StateHasChanged(); });
+
+    private async Task LoadAsync()
+    {
+        if (_crit <= _warn) _crit = Math.Min(99, _warn + 1);
+        _report = await Api.GetThresholdsAsync(UiState.ActiveScopeId, _warn, _crit);
+    }
+
+    public void Dispose() => UiState.OnChange -= HandleChange;
+}

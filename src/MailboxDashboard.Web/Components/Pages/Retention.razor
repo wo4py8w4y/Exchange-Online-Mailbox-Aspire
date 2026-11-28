@@ -1,0 +1,131 @@
+@page "/retention"
+@implements IDisposable
+@inject MailboxApiClient Api
+@inject DashboardUiState UiState
+
+<PageTitle>Retention &amp; Holds — Exchange Control Center</PageTitle>
+
+@if (_report is not null)
+{
+    <section class="grid grid-kpi">
+        <article class="card">
+            <div class="kpi-label">Policies in Use</div>
+            <div class="kpi-value">@_report.Policies.Count</div>
+            <div class="kpi-sub">Distinct MRM retention policies</div>
+        </article>
+        <article class="card">
+            <div class="kpi-label">Litigation Hold</div>
+            <div class="kpi-value">@_report.LitigationHoldCount</div>
+            <div class="kpi-sub">Mailboxes on litigation hold</div>
+        </article>
+        <article class="card">
+            <div class="kpi-label">Single Item Recovery</div>
+            <div class="kpi-value">@_report.SingleItemRecoveryCount</div>
+            <div class="kpi-sub">@_report.RetentionHoldCount on retention hold</div>
+        </article>
+        <article class="card">
+            <div class="kpi-label">No Retention Policy</div>
+            <div class="kpi-value" style="color:@(_report.MissingPolicyCount > 0 ? "var(--warn)" : "var(--ok)")">@_report.MissingPolicyCount</div>
+            <div class="kpi-sub">Mailboxes requiring policy assignment</div>
+        </article>
+    </section>
+
+    <section class="card">
+        <div class="card-head">
+            <div>
+                <h2>Retention policy catalog</h2>
+                <p>MRM policies discovered across @_report.TotalMailboxes mailbox(es)</p>
+            </div>
+        </div>
+        <div class="grid grid-2">
+            @foreach (var p in _report.Policies)
+            {
+                <article class="card" style="background:var(--surface-2);">
+                    <div class="card-head" style="margin-bottom:8px;">
+                        <div>
+                            <strong>@p.Name</strong>
+                            <p>@(p.Comment ?? "Exchange Online retention policy")</p>
+                        </div>
+                        <span class="badge badge-info">@p.MailboxCount mailboxes</span>
+                    </div>
+                    <div class="muted" style="font-size:12px;">
+                        Default: @(p.IsDefaultPolicy == true ? "Yes" : "No") · Tags: @(p.TagCount?.ToString() ?? "Unknown")
+                    </div>
+                </article>
+            }
+        </div>
+    </section>
+
+    <section class="card">
+        <div class="card-head">
+            <div>
+                <h2>Mailbox retention &amp; holds</h2>
+                <p>Sorted with unassigned retention policies first</p>
+            </div>
+        </div>
+        <div class="table-wrap">
+            <table>
+                <thead>
+                    <tr>
+                        <th>Mailbox</th>
+                        <th>Retention Policy</th>
+                        <th>Litigation Hold</th>
+                        <th class="text-right">Primary GB</th>
+                        <th>Status</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var mb in _report.Mailboxes.Take(100))
+                    {
+                        <tr>
+                            <td>
+                                <a href="mailbox/@mb.ExchangeGuid"><strong>@mb.DisplayName</strong></a>
+                                <div class="muted mono">@mb.PrimarySmtpAddress</div>
+                            </td>
+                            <td>
+                                @if (string.IsNullOrWhiteSpace(mb.RetentionPolicy))
+                                {
+                                    <StatusBadge Value="warn" Label="Unassigned" />
+                                }
+                                else
+                                {
+                                    @mb.RetentionPolicy
+                                }
+                            </td>
+                            <td>
+                                @if (mb.LitigationHoldEnabled == true)
+                                {
+                                    <StatusBadge Value="info" Label="Enabled" />
+                                }
+                                else if (mb.LitigationHoldEnabled == false)
+                                {
+                                    <span class="muted">Off</span>
+                                }
+                                else
+                                {
+                                    <span class="muted">Unavailable</span>
+                                }
+                            </td>
+                            <td class="text-right mono">@mb.TotalGb.ToString("N2")</td>
+                            <td><StatusBadge Value="@mb.HealthStatus" /></td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    </section>
+}
+
+@code {
+    private RetentionReportResponse? _report;
+
+    protected override async Task OnInitializedAsync()
+    {
+        UiState.OnChange += HandleChange;
+        await LoadAsync();
+    }
+
+    private void HandleChange() => _ = InvokeAsync(async () => { await LoadAsync(); StateHasChanged(); });
+    private async Task LoadAsync() => _report = await Api.GetRetentionAsync(UiState.ActiveScopeId);
+    public void Dispose() => UiState.OnChange -= HandleChange;
+}

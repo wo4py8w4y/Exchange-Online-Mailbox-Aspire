@@ -1,0 +1,100 @@
+@page "/licensing"
+@implements IDisposable
+@inject MailboxApiClient Api
+@inject DashboardUiState UiState
+
+<PageTitle>Licensing — Exchange Control Center</PageTitle>
+
+@if (_report is not null)
+{
+    <section class="grid grid-kpi">
+        <article class="card">
+            <div class="kpi-label">Compliant</div>
+            <div class="kpi-value" style="color:var(--ok);">@_report.CompliantCount</div>
+            <div class="kpi-sub">Licensed users or unlicensed shared mailboxes</div>
+        </article>
+        <article class="card">
+            <div class="kpi-label">License Gaps</div>
+            <div class="kpi-value" style="color:@(_report.LicenseGapCount > 0 ? "var(--crit)" : "var(--ok)")">@_report.LicenseGapCount</div>
+            <div class="kpi-sub">License required without assigned SKU</div>
+        </article>
+        <article class="card">
+            <div class="kpi-label">Shared Mailboxes</div>
+            <div class="kpi-value">@_report.SharedMailboxCount</div>
+            <div class="kpi-sub">@_report.LicensedUserCount total licensed mailboxes</div>
+        </article>
+        <article class="card">
+            <div class="kpi-label">Unknown</div>
+            <div class="kpi-value">@_report.UnknownCount</div>
+            <div class="kpi-sub">Graph-only or pre-licensing history records</div>
+        </article>
+    </section>
+
+    <section class="card">
+        <div class="card-head">
+            <div>
+                <h2>Licensing compliance breakdown</h2>
+                <p>Based on Exchange SKUAssigned (never inferred solely from quota size)</p>
+            </div>
+        </div>
+        <HorizontalBarChart Buckets="_report.LicenseBreakdown" />
+    </section>
+
+    <section class="card">
+        <div class="card-head">
+            <div>
+                <h2>Mailbox licensing inventory (@_report.Mailboxes.Count)</h2>
+                <p>Sorted with licensing gaps first</p>
+            </div>
+        </div>
+        <div class="table-wrap">
+            <table>
+                <thead>
+                    <tr>
+                        <th>Mailbox</th>
+                        <th>Type</th>
+                        <th>Required</th>
+                        <th>Assigned</th>
+                        <th>License Type</th>
+                        <th>Compliance</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var mb in _report.Mailboxes.Take(100))
+                    {
+                        var status = mb.LicenseRequired == true && mb.HasLicense == false
+                            ? "Gap"
+                            : mb.LicenseRequired == false || mb.HasLicense == true
+                                ? "Compliant"
+                                : "Unknown";
+                        <tr>
+                            <td>
+                                <a href="mailbox/@mb.ExchangeGuid"><strong>@mb.DisplayName</strong></a>
+                                <div class="muted mono">@mb.PrimarySmtpAddress</div>
+                            </td>
+                            <td>@(mb.RecipientTypeDetails ?? "Unknown")</td>
+                            <td>@(mb.LicenseRequired.HasValue ? (mb.LicenseRequired.Value ? "Yes" : "No") : "Unknown")</td>
+                            <td>@(mb.HasLicense.HasValue ? (mb.HasLicense.Value ? "Yes" : "No") : "Unknown")</td>
+                            <td class="mono">@(mb.LicenseType ?? "-")</td>
+                            <td><StatusBadge Value="@status" /></td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    </section>
+}
+
+@code {
+    private LicensingReportResponse? _report;
+
+    protected override async Task OnInitializedAsync()
+    {
+        UiState.OnChange += HandleChange;
+        await LoadAsync();
+    }
+
+    private void HandleChange() => _ = InvokeAsync(async () => { await LoadAsync(); StateHasChanged(); });
+    private async Task LoadAsync() => _report = await Api.GetLicensingAsync(UiState.ActiveScopeId);
+    public void Dispose() => UiState.OnChange -= HandleChange;
+}

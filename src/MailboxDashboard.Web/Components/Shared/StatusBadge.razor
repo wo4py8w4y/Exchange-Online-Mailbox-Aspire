@@ -1,0 +1,27 @@
+<span class="badge @CssClass">@DisplayText</span>
+
+@code {
+    [Parameter, EditorRequired] public string Value { get; set; } = string.Empty;
+    [Parameter] public string? Label { get; set; }
+
+    private string DisplayText => Label ?? Value switch
+    {
+        "OverQuota" => "Over quota",
+        "FullAccess" => "Full Access",
+        "SendAs" => "Send As",
+        "SendOnBehalf" => "Send on Behalf",
+        "ReadPermission" => "Read",
+        _ => Value
+    };
+
+    private string CssClass => Value switch
+    {
+        "Healthy" or "Fresh" or "Succeeded" or "OK" or "Compliant" or "ok" => "badge-ok",
+        "Warning" or "Stale" or "Partial" or "SendAs" or "warn" => "badge-warn",
+        "Critical" or "Failed" or "FAILED" or "Gap" or "FullAccess" or "crit" => "badge-crit",
+        "OverQuota" or "over" => "badge-over",
+        "Unlimited" or "SendOnBehalf" or "unl" => "badge-unl",
+        "Running" or "info" or "MicrosoftGraph" or "ExchangeOnlinePowerShell" => "badge-info",
+        _ => ""
+    };
+}

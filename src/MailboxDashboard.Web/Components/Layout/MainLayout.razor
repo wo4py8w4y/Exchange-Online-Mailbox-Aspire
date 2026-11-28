@@ -1,0 +1,148 @@
+@inherits LayoutComponentBase
+@implements IDisposable
+@inject DashboardUiState UiState
+@inject MailboxApiClient Api
+@inject IJSRuntime JS
+
+<div class="shell">
+    <aside class="sidebar">
+        <div class="brand">
+            <span class="brand-mark">EX</span>
+            <div>
+                <div class="brand-name">Exchange Control Center</div>
+                <div class="brand-sub">Microsoft Aspire (.NET 10)</div>
+            </div>
+        </div>
+
+        <nav class="nav" aria-label="Workspace">
+            <span class="nav-label">Workspace</span>
+            <NavLink href="" Match="NavLinkMatch.All">Overview</NavLink>
+            <NavLink href="thresholds">Thresholds &amp; Alerts</NavLink>
+            <NavLink href="permissions">Permissions &amp; Map</NavLink>
+            <NavLink href="licensing">Licensing</NavLink>
+            <NavLink href="retention">Retention &amp; Holds</NavLink>
+
+            <span class="nav-label">Operations</span>
+            <NavLink href="reports">Reports &amp; Backups</NavLink>
+            <NavLink href="collections">Collector &amp; Validation</NavLink>
+            <NavLink href="settings">Appearance &amp; Scopes</NavLink>
+        </nav>
+
+        <section class="sidebar-card" aria-label="Active workspace">
+            <span class="sidebar-card-label">Active scope</span>
+            <strong>@UiState.ActiveScopeName</strong>
+            @{
+                var health = UiState.CollectionHealth;
+                var dotTone = health?.State switch
+                {
+                    "Fresh" => "var(--ok)",
+                    "Running" => "var(--info)",
+                    "Stale" or "Partial" => "var(--warn)",
+                    "Failed" => "var(--crit)",
+                    _ => "var(--muted)"
+                };
+            }
+            <span class="conn-dot">
+                <i style="--tone: @dotTone"></i>
+                @(health is null ? "Checking collector..." : $"{health.State} ({health.Collector ?? "None"})")
+            </span>
+        </section>
+    </aside>
+
+    <div class="main">
+        <header class="topbar">
+            <div class="page-title">
+                <div class="eyebrow">Microsoft 365 / Exchange Online</div>
+                <h1>Exchange Online Mailbox Status</h1>
+            </div>
+
+            <div class="search-box" title="Supports * and ? wildcards or re: regex">
+                <span class="muted">&#x1F50D;</span>
+                <input type="search"
+                       placeholder="Search name, SMTP, GUID, or *wildcard*"
+                       value="@UiState.SearchQuery"
+                       @oninput="OnSearchInput" />
+            </div>
+
+            <select class="select" aria-label="Mailbox scope" value="@UiState.ActiveScopeId" @onchange="OnScopeChanged">
+                @if (UiState.Scopes.Count == 0)
+                {
+                    <option value="all">All Mailboxes</option>
+                }
+                else
+                {
+                    @foreach (var s in UiState.Scopes)
+                    {
+                        <option value="@s.Id">@s.Name</option>
+                    }
+                }
+            </select>
+
+            <button type="button" class="btn" @onclick="CycleThemeAsync" title="Switch theme">
+                @(UiState.ActiveThemeId == "light" ? "Dark" : "Theme")
+            </button>
+
+            <a href="reports" class="btn btn-primary">Reports</a>
+        </header>
+
+        <main class="content">
+            @Body
+        </main>
+    </div>
+</div>
+
+@code {
+    protected override async Task OnInitializedAsync()
+    {
+        UiState.OnChange += HandleStateChanged;
+        try
+        {
+            var scopesTask = Api.GetScopesAsync();
+            var healthTask = Api.GetCollectionHealthAsync();
+            await Task.WhenAll(scopesTask, healthTask);
+            UiState.SetScopes(scopesTask.Result);
+            UiState.SetCollectionHealth(healthTask.Result);
+        }
+        catch
+        {
+            // Non-blocking on initial shell load
+        }
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            try
+            {
+                var savedTheme = await JS.InvokeAsync<string>("mailboxDashboard.getSavedTheme");
+                var savedDensity = await JS.InvokeAsync<string>("mailboxDashboard.getSavedDensity");
+                UiState.SetTheme(savedTheme);
+                UiState.SetDensity(savedDensity);
+            }
+            catch
+            {
+                // Prerender safe
+            }
+        }
+    }
+
+    private void OnScopeChanged(ChangeEventArgs e)
+        => UiState.SetScope(e.Value?.ToString() ?? "all");
+
+    private void OnSearchInput(ChangeEventArgs e)
+        => UiState.SetSearch(e.Value?.ToString() ?? string.Empty);
+
+    private async Task CycleThemeAsync()
+    {
+        var themes = DashboardUiState.Themes;
+        var idx = themes.Select((t, i) => (t, i)).FirstOrDefault(x => x.t.Id == UiState.ActiveThemeId).i;
+        var next = themes[(idx + 1) % themes.Count];
+        UiState.SetTheme(next.Id);
+        await JS.InvokeVoidAsync("mailboxDashboard.applyTheme", next.Id);
+    }
+
+    private void HandleStateChanged() => InvokeAsync(StateHasChanged);
+
+    public void Dispose() => UiState.OnChange -= HandleStateChanged;
+}

@@ -1,0 +1,228 @@
+@page "/mailbox/{ExchangeGuid:guid}"
+@inject MailboxApiClient Api
+
+<PageTitle>@(_detail?.Summary.DisplayName ?? "Mailbox detail") — Exchange Control Center</PageTitle>
+
+<div class="filter-row" style="justify-content:space-between;">
+    <a href="" class="btn btn-sm">&larr; Back to Overview</a>
+    @if (_detail is not null)
+    {
+        <span class="mono muted">ExchangeGuid: @_detail.Summary.ExchangeGuid</span>
+    }
+</div>
+
+@if (_loading)
+{
+    <div class="card"><p class="muted">Loading mailbox details...</p></div>
+}
+else if (_detail is null)
+{
+    <div class="card"><p class="muted">Mailbox not found for ExchangeGuid <code class="mono">@ExchangeGuid</code>.</p></div>
+}
+else
+{
+    var s = _detail.Summary;
+    var isGraphLimited = s.DataSource == "MicrosoftGraph";
+
+    <section class="card">
+        <div class="card-head">
+            <div>
+                <h2 style="font-size:20px;">@s.DisplayName</h2>
+                <p class="mono">@s.PrimarySmtpAddress · @(s.RecipientTypeDetails ?? "Unknown type") · Source: @s.DataSource</p>
+            </div>
+            <div class="filter-row">
+                <StatusBadge Value="@s.HealthStatus" />
+                @if (isGraphLimited)
+                {
+                    <StatusBadge Value="MicrosoftGraph" Label="Graph Delayed Report" />
+                }
+            </div>
+        </div>
+
+        @if (isGraphLimited && s.UnavailableFields.Count > 0)
+        {
+            <div class="strip strip-info" style="margin-bottom:16px;">
+                <div>
+                    <strong>Microsoft Graph report limitations</strong>
+                    <span>
+                        Refresh date: @(s.ReportRefreshDate?.ToString("yyyy-MM-dd") ?? "Unknown").
+                        Exchange-only fields marked unavailable (not zero): @string.Join(", ", s.UnavailableFields).
+                    </span>
+                </div>
+            </div>
+        }
+
+        <div class="grid grid-kpi">
+            <div>
+                <div class="kpi-label">Primary Storage</div>
+                <div class="kpi-value">@s.TotalGb.ToString("N2") GB</div>
+                <div class="kpi-sub">@s.ItemCount.ToString("N0") items · Quota: @(s.QuotaGb.HasValue ? $"{s.QuotaGb:F0} GB ({s.UsagePercent:F1}%)" : "Unlimited")</div>
+            </div>
+            <div>
+                <div class="kpi-label">Archive Storage</div>
+                <div class="kpi-value">
+                    @(s.UnavailableFields.Contains("ArchiveSizeGB") ? "Unavailable" : s.ArchiveEnabled == true ? $"{s.ArchiveSizeGb ?? 0:N2} GB" : "Disabled")
+                </div>
+                <div class="kpi-sub">
+                    @(s.UnavailableFields.Contains("ArchiveItemCount") ? "Graph does not supply archive size" : s.ArchiveEnabled == true ? $"{s.ArchiveItemCount ?? 0:N0} archived items" : "Online archive not enabled")
+                </div>
+            </div>
+            <div>
+                <div class="kpi-label">Lifetime Growth Rate</div>
+                <div class="kpi-value">@(s.LifetimeGbPerDay.HasValue ? $"{s.LifetimeGbPerDay.Value:F4}" : "N/A")</div>
+                <div class="kpi-sub">GB / day since @(s.CreatedUtc?.ToString("yyyy-MM-dd") ?? "unknown creation")</div>
+            </div>
+            <div>
+                <div class="kpi-label">Last Logon / Activity</div>
+                <div class="kpi-value">@(s.DaysInactive.HasValue ? $"{s.DaysInactive}d ago" : "Unavailable")</div>
+                <div class="kpi-sub">
+                    @(s.LastLogonTime.HasValue ? $"Last logon: {s.LastLogonTime.Value:yyyy-MM-dd HH:mm} UTC" :
+                      s.LastActivityDate.HasValue ? $"Last activity: {s.LastActivityDate.Value:yyyy-MM-dd}" : "No logon timestamp recorded")
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <section class="card">
+        <div class="card-head">
+            <div>
+                <h2>Storage history</h2>
+                <p>@_detail.Samples.Count recorded sample(s) for this mailbox</p>
+            </div>
+        </div>
+        @{
+            var trendPoints = _detail.Samples
+                .Select(x => new StorageTrendPointDto(DateOnly.FromDateTime(x.TimestampUtc.UtcDateTime), x.SizeGb, x.ArchiveSizeGb ?? 0, 1))
+                .ToList();
+        }
+        <StorageTrendChart Points="trendPoints" />
+    </section>
+
+    <section class="grid grid-2">
+        <article class="card">
+            <div class="card-head">
+                <div>
+                    <h2>Licensing &amp; classification</h2>
+                    <p>@(_detail.Licensing.LicenseRequirementReason ?? "Exchange Online licensing status")</p>
+                </div>
+                @{
+                    var licStatus = _detail.Licensing.IsLicenseCompliant switch
+                    {
+                        true => "Compliant",
+                        false => "Gap",
+                        null => "Unknown"
+                    };
+                }
+                <StatusBadge Value="@licStatus" />
+            </div>
+            <table>
+                <tbody>
+                    <tr><td class="muted">Recipient Type</td><td class="mono">@(_detail.Licensing.RecipientTypeDetails ?? "Unknown")</td></tr>
+                    <tr><td class="muted">Shared Mailbox</td><td>@FormatNullableBool(_detail.Licensing.IsSharedMailbox)</td></tr>
+                    <tr><td class="muted">SKU Assigned</td><td>@FormatNullableBool(_detail.Licensing.SkuAssigned)</td></tr>
+                    <tr><td class="muted">License Required</td><td>@FormatNullableBool(_detail.Licensing.LicenseRequired)</td></tr>
+                    <tr><td class="muted">License Type</td><td class="mono">@(_detail.Licensing.LicenseType ?? "None / Unknown")</td></tr>
+                    <tr><td class="muted">Archive Status</td><td>@(_detail.Licensing.ArchiveStatus ?? "Unknown")</td></tr>
+                </tbody>
+            </table>
+        </article>
+
+        <article class="card">
+            <div class="card-head">
+                <div>
+                    <h2>Retention &amp; holds</h2>
+                    <p>MRM policy, litigation hold, and single item recovery</p>
+                </div>
+            </div>
+            @if (s.UnavailableFields.Contains("Retention"))
+            {
+                <p class="muted">Retention and hold details are unavailable for Microsoft Graph-only collections.</p>
+            }
+            else
+            {
+                <table>
+                    <tbody>
+                        <tr><td class="muted">Retention Policy</td><td>@(_detail.Retention.RetentionPolicy ?? "None assigned")</td></tr>
+                        <tr><td class="muted">Litigation Hold</td><td>@FormatNullableBool(_detail.Retention.LitigationHoldEnabled) @(_detail.Retention.LitigationHoldDurationDays.HasValue ? $"({_detail.Retention.LitigationHoldDurationDays}d)" : "")</td></tr>
+                        <tr><td class="muted">Retention Hold</td><td>@FormatNullableBool(_detail.Retention.RetentionHoldEnabled)</td></tr>
+                        <tr><td class="muted">Single Item Recovery</td><td>@FormatNullableBool(_detail.Retention.SingleItemRecoveryEnabled)</td></tr>
+                        <tr><td class="muted">Retain Deleted Items</td><td class="mono">@(_detail.Retention.RetainDeletedItemsFor ?? "Default")</td></tr>
+                        <tr><td class="muted">In-Place Holds</td><td class="mono">@(_detail.Retention.InPlaceHolds.Count > 0 ? string.Join(", ", _detail.Retention.InPlaceHolds) : "None")</td></tr>
+                    </tbody>
+                </table>
+            }
+        </article>
+    </section>
+
+    <section class="card">
+        <div class="card-head">
+            <div>
+                <h2>Mailbox delegates (@_detail.Permissions.Count)</h2>
+                <p>Full Access, Send As, and Send on Behalf permissions</p>
+            </div>
+        </div>
+        @if (s.UnavailableFields.Contains("Permissions"))
+        {
+            <p class="muted">Delegation permissions are unavailable in Microsoft Graph-only mode (not zero).</p>
+        }
+        else if (_detail.Permissions.Count == 0)
+        {
+            <p class="muted">No explicit non-inherited delegates recorded.</p>
+        }
+        else
+        {
+            <div class="table-wrap">
+                <table>
+                    <thead>
+                        <tr>
+                            <th>Delegate</th>
+                            <th>Kind</th>
+                            <th>Access Rights</th>
+                            <th>Inherited</th>
+                            <th>Deny</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var p in _detail.Permissions)
+                        {
+                            <tr>
+                                <td class="mono">@p.DelegateUser</td>
+                                <td><StatusBadge Value="@p.PermissionKind" /></td>
+                                <td>@string.Join(", ", p.AccessRights)</td>
+                                <td>@(p.IsInherited ? "Yes" : "No")</td>
+                                <td>@(p.Deny ? "Yes" : "No")</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+    </section>
+}
+
+@code {
+    [Parameter] public Guid ExchangeGuid { get; set; }
+
+    private MailboxDetailDto? _detail;
+    private bool _loading = true;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        _loading = true;
+        try
+        {
+            _detail = await Api.GetMailboxDetailAsync(ExchangeGuid);
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    private static string FormatNullableBool(bool? value) => value switch
+    {
+        true => "Yes",
+        false => "No",
+        null => "Unknown"
+    };
+}

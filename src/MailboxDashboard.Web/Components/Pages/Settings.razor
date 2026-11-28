@@ -1,0 +1,216 @@
+@page "/settings"
+@inject MailboxApiClient Api
+@inject DashboardUiState UiState
+@inject IJSRuntime JS
+
+<PageTitle>Appearance &amp; Scopes — Exchange Control Center</PageTitle>
+
+<section class="card">
+    <div class="card-head">
+        <div>
+            <h2>ECC Appearance &amp; Themes</h2>
+            <p>Theme and layout density choices persist in your browser without altering collector configuration.</p>
+        </div>
+        <div class="filter-row">
+            <button type="button" class="chip-btn @(UiState.Density == "comfortable" ? "active" : "")" @onclick='() => SetDensityAsync("comfortable")'>Comfortable</button>
+            <button type="button" class="chip-btn @(UiState.Density == "compact" ? "active" : "")" @onclick='() => SetDensityAsync("compact")'>Compact</button>
+        </div>
+    </div>
+
+    <div class="theme-grid">
+        @foreach (var theme in DashboardUiState.Themes)
+        {
+            <button type="button"
+                    class="theme-card @(UiState.ActiveThemeId == theme.Id ? "active" : "")"
+                    style="background:@theme.Surface; color:@theme.Text;"
+                    @onclick="() => SelectThemeAsync(theme.Id)">
+                <div style="display:flex; justify-content:space-between; align-items:center;">
+                    <strong>@theme.Name</strong>
+                    <span class="badge">@theme.Mode</span>
+                </div>
+                <div class="swatches">
+                    <span class="swatch" style="background:@theme.Bg"></span>
+                    <span class="swatch" style="background:@theme.Surface2"></span>
+                    <span class="swatch" style="background:@theme.Primary"></span>
+                    <span class="swatch" style="background:@theme.Primary2"></span>
+                </div>
+            </button>
+        }
+    </div>
+</section>
+
+<section class="grid grid-2">
+    <article class="card">
+        <div class="card-head">
+            <div>
+                <h2>Saved Mailbox Scopes (@UiState.Scopes.Count)</h2>
+                <p>Reusable presentation filters supporting wildcards (* and ?), regex (re:), and size/usage thresholds</p>
+            </div>
+        </div>
+        <div class="signal-list">
+            @foreach (var s in UiState.Scopes)
+            {
+                <div class="signal-item">
+                    <div>
+                        <strong>@s.Name</strong> <span class="mono muted">(@s.Id)</span>
+                        <div class="muted" style="font-size:12px;">@s.Description</div>
+                    </div>
+                    <button type="button" class="btn btn-sm" @onclick="() => UiState.SetScope(s.Id)">Activate</button>
+                </div>
+            }
+        </div>
+    </article>
+
+    <article class="card">
+        <div class="card-head">
+            <div>
+                <h2>Create Custom Scope</h2>
+                <p>Add a team or site filter saved to the Aspire database</p>
+            </div>
+        </div>
+        <div class="form-grid">
+            <div class="field">
+                <label>Scope ID (slug)</label>
+                <input class="input mono" @bind="_newId" placeholder="e.g. finance-team" />
+            </div>
+            <div class="field">
+                <label>Display Name</label>
+                <input class="input" @bind="_newName" placeholder="e.g. Finance Team" />
+            </div>
+            <div class="field">
+                <label>Include SMTP Patterns (comma separated, supports * and ?)</label>
+                <input class="input mono" @bind="_newIncludeSmtp" placeholder="*finance*@*, payroll.*@*" />
+            </div>
+            <div class="field">
+                <label>Include Display Name Patterns (comma separated)</label>
+                <input class="input mono" @bind="_newIncludeName" placeholder="*Finance*, *Payroll*" />
+            </div>
+            <div class="field">
+                <label>Minimum Usage % (optional)</label>
+                <input class="input" type="number" min="0" max="200" @bind="_newMinUsage" />
+            </div>
+            <div class="filter-row">
+                <button type="button" class="btn btn-primary" @onclick="SaveScopeAsync">Save Scope</button>
+            </div>
+            @if (_scopeMessage is not null)
+            {
+                <div class="muted" style="font-size:12.5px;">@_scopeMessage</div>
+            }
+        </div>
+    </article>
+</section>
+
+<section class="card">
+    <div class="card-head">
+        <div>
+            <h2>Microsoft Graph &amp; Exchange Online Least-Privileged Permissions Reference</h2>
+            <p>Required Entra ID application permissions when connecting live tenants</p>
+        </div>
+    </div>
+    <div class="table-wrap">
+        <table>
+            <thead>
+                <tr>
+                    <th>Collector</th>
+                    <th>Endpoint / Cmdlet</th>
+                    <th>Permission</th>
+                    <th>Admin Consent</th>
+                    <th>Purpose</th>
+                </tr>
+            </thead>
+            <tbody>
+                <tr>
+                    <td>MicrosoftGraph</td>
+                    <td class="mono">/v1.0/reports/getMailboxUsageDetail(period='D7')</td>
+                    <td class="mono">Reports.Read.All</td>
+                    <td>Yes</td>
+                    <td>Storage, item counts, quotas, archive presence, last activity</td>
+                </tr>
+                <tr>
+                    <td>MicrosoftGraph</td>
+                    <td class="mono">/v1.0/users?$select=id,displayName,...</td>
+                    <td class="mono">User.Read.All</td>
+                    <td>Yes</td>
+                    <td>Stable Graph ID, primary SMTP, display names, Exchange plan</td>
+                </tr>
+                <tr>
+                    <td>MicrosoftGraph</td>
+                    <td class="mono">/v1.0/users/{id}/mailboxSettings/userPurpose</td>
+                    <td class="mono">MailboxSettings.Read</td>
+                    <td>Yes</td>
+                    <td>User, shared, room, equipment, or linked mailbox classification</td>
+                </tr>
+                <tr>
+                    <td>ExchangeOnlinePowerShell</td>
+                    <td class="mono">Get-EXOMailbox, Get-EXOMailboxStatistics, Get-EXOMailboxPermission</td>
+                    <td class="mono">Exchange.ManageAsApp</td>
+                    <td>Yes</td>
+                    <td>Live stats, archive size, delegates, holds, SKUAssigned licensing</td>
+                </tr>
+                <tr>
+                    <td>Notifications (Optional)</td>
+                    <td class="mono">/v1.0/users/{sender}/sendMail</td>
+                    <td class="mono">Mail.Send</td>
+                    <td>Yes</td>
+                    <td>Alert email delivery on threshold state transitions only</td>
+                </tr>
+            </tbody>
+        </table>
+    </div>
+</section>
+
+@code {
+    private string _newId = string.Empty;
+    private string _newName = string.Empty;
+    private string _newIncludeSmtp = string.Empty;
+    private string _newIncludeName = string.Empty;
+    private double? _newMinUsage;
+    private string? _scopeMessage;
+
+    private async Task SelectThemeAsync(string themeId)
+    {
+        UiState.SetTheme(themeId);
+        await JS.InvokeVoidAsync("mailboxDashboard.applyTheme", themeId);
+    }
+
+    private async Task SetDensityAsync(string density)
+    {
+        UiState.SetDensity(density);
+        await JS.InvokeVoidAsync("mailboxDashboard.applyDensity", density);
+    }
+
+    private async Task SaveScopeAsync()
+    {
+        _scopeMessage = null;
+        if (string.IsNullOrWhiteSpace(_newId) || string.IsNullOrWhiteSpace(_newName))
+        {
+            _scopeMessage = "Both Scope ID and Display Name are required.";
+            return;
+        }
+
+        var def = new ScopeDefinition
+        {
+            Id = _newId.Trim().ToLowerInvariant(),
+            Name = _newName.Trim(),
+            Description = "Custom user-defined scope.",
+            IsBuiltIn = false,
+            Rules = new ScopeRules
+            {
+                IncludeSmtp = SplitCsv(_newIncludeSmtp),
+                IncludeDisplayName = SplitCsv(_newIncludeName),
+                MinUsagePercent = _newMinUsage
+            }
+        };
+
+        await Api.UpsertScopeAsync(def);
+        var scopes = await Api.GetScopesAsync();
+        UiState.SetScopes(scopes);
+        UiState.SetScope(def.Id);
+        _newId = _newName = _newIncludeSmtp = _newIncludeName = string.Empty;
+        _newMinUsage = null;
+        _scopeMessage = $"Saved and activated scope '{def.Name}'.";
+    }
+
+    private static List<string> SplitCsv(string input) =>
+        input.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList();
+}

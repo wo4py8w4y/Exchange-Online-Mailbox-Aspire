@@ -1,0 +1,431 @@
+@page "/"
+@implements IDisposable
+@inject MailboxApiClient Api
+@inject DashboardUiState UiState
+
+<PageTitle>Overview — Exchange Control Center</PageTitle>
+
+@if (_loading && _overview is null)
+{
+    <div class="card"><p class="muted">Loading tenant mailbox overview...</p></div>
+}
+else if (_error is not null)
+{
+    <div class="strip strip-crit">
+        <div>
+            <strong>Unable to reach MailboxDashboard API</strong>
+            <span>@_error</span>
+        </div>
+        <button class="btn btn-sm" @onclick="LoadAllAsync">Retry</button>
+    </div>
+}
+else if (_overview is not null)
+{
+    var ch = _overview.CollectionHealth;
+    var stripTone = ch.State switch
+    {
+        "Fresh" => "strip-ok",
+        "Stale" or "Partial" => "strip-warn",
+        "Failed" => "strip-crit",
+        _ => "strip-info"
+    };
+
+    <section class="strip @stripTone" role="status">
+        <div>
+            <strong>
+                Collection health: @ch.State
+                @if (ch.IsTestData)
+                {
+                    <span class="badge badge-info" style="margin-left:8px;">Synthetic Demo Data</span>
+                }
+            </strong>
+            <span>
+                @if (ch.CompletedUtc.HasValue)
+                {
+                    @($"Collector: {ch.Collector} · Processed {ch.MailboxesProcessed} mailboxes in {ch.DurationSeconds:F2}s · Last completed {ch.CompletedUtc.Value.ToLocalTime():g} · Stale threshold {ch.StaleAfterMinutes}m · Storage: {_overview.StorageProvider}")
+                }
+                else
+                {
+                    @($"No completed collection runs recorded yet. Storage: {_overview.StorageProvider}")
+                }
+            </span>
+        </div>
+        <div class="filter-row">
+            <a href="collections" class="btn btn-sm">Collector &amp; Validation</a>
+            <button type="button" class="btn btn-sm btn-primary" @onclick="LoadAllAsync">Refresh</button>
+        </div>
+    </section>
+
+    <section class="grid grid-kpi" aria-label="Key figures">
+        <article class="card">
+            <div class="kpi-label">Total Mailboxes</div>
+            <div class="kpi-value">@_overview.Kpis.TotalMailboxes.ToString("N0")</div>
+            <div class="kpi-sub">
+                @_overview.Kpis.ArchiveEnabledCount archive-enabled · @_overview.Kpis.TotalDelegations delegations
+            </div>
+        </article>
+
+        <article class="card">
+            <div class="kpi-label">Total Storage</div>
+            <div class="kpi-value">@_overview.Kpis.TotalStorageGb.ToString("N1") GB</div>
+            <div class="kpi-sub">
+                Primary @_overview.Kpis.PrimaryStorageGb.ToString("N1") GB · Archive @_overview.Kpis.ArchiveStorageGb.ToString("N1") GB
+            </div>
+        </article>
+
+        <article class="card">
+            <div class="kpi-label">Attention Required</div>
+            <div class="kpi-value" style="color:@(_overview.Kpis.AttentionRequiredCount > 0 ? "var(--crit)" : "var(--ok)")">
+                @_overview.Kpis.AttentionRequiredCount
+            </div>
+            <div class="kpi-sub">
+                @_overview.Kpis.OverQuotaCount over quota · @_overview.Kpis.CriticalCount critical · @_overview.Kpis.WarningCount warning
+            </div>
+        </article>
+
+        <article class="card">
+            <div class="kpi-label">Governance Signals</div>
+            <div class="kpi-value">@(_overview.Kpis.LicenseGapCount + _overview.Kpis.NoRetentionPolicyCount)</div>
+            <div class="kpi-sub">
+                @_overview.Kpis.LicenseGapCount license gaps · @_overview.Kpis.NoRetentionPolicyCount missing policy · @_overview.Kpis.Inactive90DaysCount dormant 90d+
+            </div>
+        </article>
+    </section>
+
+    <section class="grid grid-wide">
+        <article class="card">
+            <div class="card-head">
+                <div>
+                    <h2>Storage trend</h2>
+                    <p>Total primary and archive storage per collection day</p>
+                </div>
+                <span class="badge">Collection history</span>
+            </div>
+            <StorageTrendChart Points="_overview.StorageTrend" />
+        </article>
+
+        <article class="card">
+            <div class="card-head">
+                <div>
+                    <h2>Mailbox health</h2>
+                    <p>Quota status across @_overview.ScopeName</p>
+                </div>
+                <span class="badge">Warn @_overview.WarningPercent% / Crit @_overview.CriticalPercent%</span>
+            </div>
+            <HealthDonutChart Breakdown="_overview.HealthBreakdown" />
+        </article>
+    </section>
+
+    <section class="grid grid-2">
+        <article class="card">
+            <div class="card-head">
+                <div>
+                    <h2>Operational readiness</h2>
+                    <p>Configuration and data signals requiring review</p>
+                </div>
+            </div>
+            <div class="signal-list">
+                @foreach (var sig in _overview.ReadinessSignals)
+                {
+                    <div class="signal-item">
+                        <div>
+                            <div style="display:flex; align-items:center; gap:8px;">
+                                <StatusBadge Value="@sig.Tone" Label="@sig.Tone.ToUpperInvariant()" />
+                                <strong>@sig.Title</strong>
+                            </div>
+                            <div class="muted" style="font-size:12.5px; margin-top:3px;">@sig.Detail</div>
+                        </div>
+                        @if (!string.IsNullOrWhiteSpace(sig.ActionHref))
+                        {
+                            <a href="@sig.ActionHref.TrimStart('/')" class="btn btn-sm">Inspect</a>
+                        }
+                    </div>
+                }
+            </div>
+        </article>
+
+        <article class="card">
+            <div class="card-head">
+                <div>
+                    <h2>Quick actions</h2>
+                    <p>Open focused mailbox investigations, collectors, and exports</p>
+                </div>
+            </div>
+            <div class="quick-grid">
+                <a class="quick-tile" href="thresholds">
+                    <strong>Threshold review</strong>
+                    <small>Inspect warning, critical, and over-quota mailboxes</small>
+                </a>
+                <a class="quick-tile" href="permissions">
+                    <strong>Access map &amp; delegates</strong>
+                    <small>Audit Full Access, Send As, and Send on Behalf</small>
+                </a>
+                <a class="quick-tile" href="licensing">
+                    <strong>Licensing compliance</strong>
+                    <small>Review SKU assignment vs. license requirement gaps</small>
+                </a>
+                <a class="quick-tile" href="reports">
+                    <strong>Reports &amp; JSON backups</strong>
+                    <small>Export CSV/JSON with SHA-256 or import legacy files</small>
+                </a>
+            </div>
+        </article>
+    </section>
+
+    <section class="grid grid-3">
+        <article class="card">
+            <div class="card-head">
+                <div>
+                    <h2>Quota usage distribution</h2>
+                    <p>Mailboxes by percentage of quota used</p>
+                </div>
+            </div>
+            <HorizontalBarChart Buckets="_overview.QuotaDistribution" />
+        </article>
+
+        <article class="card">
+            <div class="card-head">
+                <div>
+                    <h2>Top storage consumers</h2>
+                    <p>Largest primary mailboxes</p>
+                </div>
+            </div>
+            <div style="display:grid; gap:9px;">
+                @{
+                    var maxGb = Math.Max(1.0, _overview.TopConsumers.FirstOrDefault()?.TotalGb ?? 1.0);
+                }
+                @foreach (var tc in _overview.TopConsumers)
+                {
+                    var widthPct = (tc.TotalGb * 100.0 / maxGb).ToString("F1", System.Globalization.CultureInfo.InvariantCulture);
+                    <div style="display:grid; gap:3px;">
+                        <div style="display:flex; justify-content:space-between; gap:8px; font-size:12px;">
+                            <a href="mailbox/@tc.ExchangeGuid" style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">@tc.DisplayName</a>
+                            <strong>@tc.TotalGb.ToString("N1") GB</strong>
+                        </div>
+                        <div class="bar-track">
+                            <div class="bar-fill" style="width:@widthPct%;"></div>
+                        </div>
+                    </div>
+                }
+            </div>
+        </article>
+
+        <article class="card">
+            <div class="card-head">
+                <div>
+                    <h2>Logon activity</h2>
+                    <p>Time since each mailbox was last used</p>
+                </div>
+            </div>
+            <HorizontalBarChart Buckets="_overview.LogonActivity" />
+        </article>
+    </section>
+
+    <section class="card">
+        <div class="card-head">
+            <div>
+                <h2>Mailboxes</h2>
+                <p>
+                    Showing @(_page?.Items.Count ?? 0) of @(_page?.TotalCount ?? 0) mailbox(es) in @_overview.ScopeName
+                    @if (!string.IsNullOrWhiteSpace(UiState.SearchQuery))
+                    {
+                        <span> · Filter: <code class="mono">@UiState.SearchQuery</code></span>
+                    }
+                </p>
+            </div>
+            <div class="filter-row">
+                @foreach (var opt in new[] { ("all", "All"), ("attention", "Attention"), ("OverQuota", "Over quota"), ("Critical", "Critical"), ("Warning", "Warning"), ("Healthy", "Healthy"), ("Unlimited", "Unlimited") })
+                {
+                    <button type="button"
+                            class="chip-btn @(_statusFilter == opt.Item1 ? "active" : "")"
+                            @onclick="() => SetStatusFilterAsync(opt.Item1)">
+                        @opt.Item2
+                    </button>
+                }
+            </div>
+        </div>
+
+        <div class="table-wrap">
+            <table>
+                <thead>
+                    <tr>
+                        <th class="sortable" @onclick='() => SortAsync("name")'>Mailbox @SortArrow("name")</th>
+                        <th>Type</th>
+                        <th class="sortable text-right" @onclick='() => SortAsync("size")'>Primary GB @SortArrow("size")</th>
+                        <th class="sortable text-right" @onclick='() => SortAsync("usage")'>Quota Usage @SortArrow("usage")</th>
+                        <th class="sortable text-right" @onclick='() => SortAsync("archive")'>Archive GB @SortArrow("archive")</th>
+                        <th class="sortable text-right" @onclick='() => SortAsync("inactive")'>Inactive @SortArrow("inactive")</th>
+                        <th class="sortable text-right" @onclick='() => SortAsync("permissions")'>Delegates @SortArrow("permissions")</th>
+                        <th>Status</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @if (_page is null || _page.Items.Count == 0)
+                    {
+                        <tr><td colspan="8" class="muted">No mailboxes match the current scope and filter.</td></tr>
+                    }
+                    else
+                    {
+                        @foreach (var mb in _page.Items)
+                        {
+                            <tr>
+                                <td>
+                                    <a href="mailbox/@mb.ExchangeGuid"><strong>@mb.DisplayName</strong></a>
+                                    <div class="muted mono">@mb.PrimarySmtpAddress</div>
+                                </td>
+                                <td>@(mb.RecipientTypeDetails ?? "Unknown")</td>
+                                <td class="text-right mono">
+                                    @mb.TotalGb.ToString("N2")
+                                    <div class="muted" style="font-size:11px;">@mb.ItemCount.ToString("N0") items</div>
+                                </td>
+                                <td class="text-right">
+                                    @if (mb.UsagePercent.HasValue)
+                                    {
+                                        var barW = Math.Min(100, mb.UsagePercent.Value).ToString("F0", System.Globalization.CultureInfo.InvariantCulture);
+                                        var barColor = mb.HealthStatus switch
+                                        {
+                                            "OverQuota" => "var(--over)",
+                                            "Critical" => "var(--crit)",
+                                            "Warning" => "var(--warn)",
+                                            _ => "var(--ok)"
+                                        };
+                                        <div class="mono">@mb.UsagePercent.Value.ToString("F1")% <span class="muted">/ @mb.QuotaGb?.ToString("F0") GB</span></div>
+                                        <div class="bar-track" style="margin-top:4px;">
+                                            <div class="bar-fill" style="width:@barW%; background:@barColor;"></div>
+                                        </div>
+                                    }
+                                    else
+                                    {
+                                        <span class="muted">Unlimited</span>
+                                    }
+                                </td>
+                                <td class="text-right mono">
+                                    @if (mb.UnavailableFields.Contains("ArchiveSizeGB"))
+                                    {
+                                        <span class="muted">Unavailable</span>
+                                    }
+                                    else if (mb.ArchiveEnabled == true)
+                                    {
+                                        @(mb.ArchiveSizeGb?.ToString("N2") ?? "0.00")
+                                    }
+                                    else
+                                    {
+                                        <span class="muted">Off</span>
+                                    }
+                                </td>
+                                <td class="text-right mono">
+                                    @(mb.DaysInactive.HasValue ? $"{mb.DaysInactive}d" : "Unavailable")
+                                </td>
+                                <td class="text-right mono">
+                                    @(mb.UnavailableFields.Contains("Permissions") ? "N/A" : mb.PermissionCount.ToString())
+                                </td>
+                                <td><StatusBadge Value="@mb.HealthStatus" /></td>
+                            </tr>
+                        }
+                    }
+                </tbody>
+            </table>
+        </div>
+
+        @if (_page is not null && _page.TotalPages > 1)
+        {
+            <div class="pager">
+                <span>Page @_page.Page of @_page.TotalPages (@_page.TotalCount total mailboxes)</span>
+                <div class="filter-row">
+                    <button type="button" class="btn btn-sm" disabled="@(_currentPage <= 1)" @onclick="() => GoToPageAsync(_currentPage - 1)">Previous</button>
+                    <button type="button" class="btn btn-sm" disabled="@(_currentPage >= _page.TotalPages)" @onclick="() => GoToPageAsync(_currentPage + 1)">Next</button>
+                </div>
+            </div>
+        }
+    </section>
+}
+
+@code {
+    private OverviewResponse? _overview;
+    private PagedResponse<MailboxSummaryDto>? _page;
+    private bool _loading = true;
+    private string? _error;
+
+    private string _statusFilter = "all";
+    private string _sortBy = "usage";
+    private string _sortDir = "desc";
+    private int _currentPage = 1;
+
+    protected override async Task OnInitializedAsync()
+    {
+        UiState.OnChange += HandleUiStateChanged;
+        await LoadAllAsync();
+    }
+
+    private void HandleUiStateChanged()
+    {
+        _currentPage = 1;
+        _ = InvokeAsync(async () =>
+        {
+            await LoadAllAsync();
+            StateHasChanged();
+        });
+    }
+
+    private async Task LoadAllAsync()
+    {
+        _loading = true;
+        _error = null;
+        try
+        {
+            var ovTask = Api.GetOverviewAsync(UiState.ActiveScopeId, UiState.SearchQuery);
+            var listTask = Api.GetMailboxesAsync(
+                UiState.ActiveScopeId, UiState.SearchQuery, _statusFilter, _sortBy, _sortDir, _currentPage, 20);
+            await Task.WhenAll(ovTask, listTask);
+            _overview = ovTask.Result;
+            _page = listTask.Result;
+            UiState.SetCollectionHealth(_overview.CollectionHealth);
+        }
+        catch (Exception ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    private async Task SetStatusFilterAsync(string status)
+    {
+        _statusFilter = status;
+        _currentPage = 1;
+        await LoadPageOnlyAsync();
+    }
+
+    private async Task SortAsync(string column)
+    {
+        if (_sortBy == column)
+        {
+            _sortDir = _sortDir == "desc" ? "asc" : "desc";
+        }
+        else
+        {
+            _sortBy = column;
+            _sortDir = column is "name" or "smtp" ? "asc" : "desc";
+        }
+        _currentPage = 1;
+        await LoadPageOnlyAsync();
+    }
+
+    private async Task GoToPageAsync(int page)
+    {
+        _currentPage = page;
+        await LoadPageOnlyAsync();
+    }
+
+    private async Task LoadPageOnlyAsync()
+    {
+        _page = await Api.GetMailboxesAsync(
+            UiState.ActiveScopeId, UiState.SearchQuery, _statusFilter, _sortBy, _sortDir, _currentPage, 20);
+    }
+
+    private string SortArrow(string col) => _sortBy == col ? (_sortDir == "asc" ? "▲" : "▼") : "";
+
+    public void Dispose() => UiState.OnChange -= HandleUiStateChanged;
+}

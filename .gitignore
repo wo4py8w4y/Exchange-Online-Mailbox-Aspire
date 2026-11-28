@@ -1,0 +1,25 @@
+# .NET / Aspire
+bin/
+obj/
+*.user
+*.suo
+*.cache
+.vs/
+.vscode/
+*.db
+*.db-shm
+*.db-wal
+data/
+logs/
+TestResults/
+coverage/
+
+# Secrets & local overrides
+appsettings.Local.json
+dashboardConfig.json
+graph-mailbox-mapping.csv
+*.pfx
+*.cer
+*.key
+.env
+.env.*

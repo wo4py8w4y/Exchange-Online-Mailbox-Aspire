@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <base href="/" />
+    <title>Exchange Control Center — Aspire</title>
+    <ResourcePreloader />
+    <script>
+        try {
+            document.documentElement.dataset.theme = localStorage.getItem("mailboxAspireTheme") || "dark";
+            document.documentElement.dataset.density = localStorage.getItem("mailboxAspireDensity") || "comfortable";
+        } catch {}
+    </script>
+    <link rel="stylesheet" href="@Assets["app.css"]" />
+    <link rel="stylesheet" href="@Assets["MailboxDashboard.Web.styles.css"]" />
+    <ImportMap />
+    <HeadOutlet @rendermode="InteractiveServer" />
+</head>
+
+<body>
+    <Routes @rendermode="InteractiveServer" />
+    <ReconnectModal />
+    <script src="@Assets["dashboard.js"]"></script>
+    <script src="@Assets["_framework/blazor.web.js"]"></script>
+</body>
+
+</html>

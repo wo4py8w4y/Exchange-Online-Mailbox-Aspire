@@ -1,0 +1,23 @@
+<Project Sdk="Aspire.AppHost.Sdk/13.6.5">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AspireUseCliBundle>true</AspireUseCliBundle>
+    <UserSecretsId>7e5db266-5e18-43ae-8bde-e603cd5a7424</UserSecretsId>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Aspire.Hosting.PostgreSQL" Version="13.6.5" />
+    <PackageReference Include="Aspire.Hosting.Redis" Version="13.6.5" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\MailboxDashboard.ApiService\MailboxDashboard.ApiService.csproj" />
+    <ProjectReference Include="..\MailboxDashboard.CollectorWorker\MailboxDashboard.CollectorWorker.csproj" />
+    <ProjectReference Include="..\MailboxDashboard.Web\MailboxDashboard.Web.csproj" />
+  </ItemGroup>
+
+</Project>

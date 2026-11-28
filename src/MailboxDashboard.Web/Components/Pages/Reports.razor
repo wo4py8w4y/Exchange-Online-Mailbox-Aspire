@@ -1,0 +1,173 @@
+@page "/reports"
+@inject MailboxApiClient Api
+@inject DashboardUiState UiState
+@inject IJSRuntime JS
+
+<PageTitle>Reports &amp; Backups — Exchange Control Center</PageTitle>
+
+<section class="card">
+    <div class="card-head">
+        <div>
+            <h2>Scoped report exports &amp; SHA-256 verified backups</h2>
+            <p>Exports respect your active scope (<strong>@UiState.ActiveScopeName</strong>) and include SHA-256 checksums for verification.</p>
+        </div>
+    </div>
+
+    <div class="grid grid-3">
+        @foreach (var card in _reportCards)
+        {
+            <article class="card" style="background:var(--surface-2); display:flex; flex-direction:column; gap:12px;">
+                <div>
+                    <h3 style="margin:0 0 4px; font-size:15px;">@card.Title</h3>
+                    <p class="muted" style="margin:0; font-size:12.5px;">@card.Description</p>
+                </div>
+                <div class="filter-row" style="margin-top:auto;">
+                    <button type="button" class="btn btn-sm btn-primary" disabled="@_busy" @onclick='() => DownloadReportAsync(card.Key, "csv")'>Export CSV</button>
+                    <button type="button" class="btn btn-sm" disabled="@_busy" @onclick='() => DownloadReportAsync(card.Key, "json")'>Export JSON</button>
+                </div>
+            </article>
+        }
+    </div>
+</section>
+
+<section class="card">
+    <div class="card-head">
+        <div>
+            <h2>Reference dashboard compatibility (data.json / history.json)</h2>
+            <p>Export verified snapshots matching <code class="mono">dashboard.schema.json</code> or import legacy files from the PowerShell collector.</p>
+        </div>
+    </div>
+
+    <div class="filter-row" style="margin-bottom:14px;">
+        <button type="button" class="btn btn-primary" disabled="@_busy" @onclick='() => DownloadReportAsync("legacy-data", "json")'>
+            Download Verified data.json
+        </button>
+        <button type="button" class="btn" disabled="@_busy" @onclick='() => DownloadReportAsync("legacy-history", "json")'>
+            Download Verified history.json
+        </button>
+    </div>
+
+    @if (_lastExport is not null)
+    {
+        <div class="strip strip-ok" style="margin-bottom:16px;">
+            <div>
+                <strong>Downloaded @_lastExport.FileName (@_lastExport.ByteSize.ToString("N0") bytes)</strong>
+                <span class="mono">SHA-256: @_lastExport.Sha256</span>
+            </div>
+            <button type="button" class="btn btn-sm" @onclick="CopyHashAsync">Copy SHA-256</button>
+        </div>
+    }
+
+    <div class="form-grid" style="margin-top:16px; padding-top:16px; border-top:1px solid var(--border);">
+        <div class="field">
+            <label for="legacyJsonInput">Import legacy data.json or history.json (paste JSON payload or upload file)</label>
+            <InputFile OnChange="OnFileSelectedAsync" accept=".json" />
+            <textarea id="legacyJsonInput" class="input" @bind="_importJson" placeholder='{"GeneratedUtc":"...","Mailboxes":[...]}'></textarea>
+        </div>
+        <div class="filter-row">
+            <button type="button" class="btn btn-primary" disabled="@(_busy || string.IsNullOrWhiteSpace(_importJson))" @onclick="RunImportAsync">
+                Import into Aspire Database
+            </button>
+        </div>
+
+        @if (_importResult is not null)
+        {
+            <div class="strip strip-ok">
+                <div>
+                    <strong>Imported @_importResult.SourceKind (Run @_importResult.RunId)</strong>
+                    <span>@_importResult.MailboxesImported mailbox(es), @_importResult.SamplesImported sample(s), @_importResult.PermissionsImported permission(s).</span>
+                </div>
+            </div>
+        }
+        @if (_error is not null)
+        {
+            <div class="strip strip-crit">
+                <div>
+                    <strong>Operation error</strong>
+                    <span>@_error</span>
+                </div>
+            </div>
+        }
+    </div>
+</section>
+
+@code {
+    private sealed record ReportCard(string Key, string Title, string Description);
+
+    private static readonly ReportCard[] _reportCards =
+    [
+        new("capacity", "Capacity & Quota", "Primary/archive storage, quotas, usage percentages, and health status."),
+        new("activity", "Logon Activity", "Last logon timestamps and days inactive sorted by dormancy."),
+        new("licensing", "Licensing Compliance", "Mailbox type, license requirement, SKU assignment, and compliance gaps."),
+        new("permissions", "Delegation Permissions", "Full Access, Send As, and Send on Behalf rights per delegate."),
+        new("retention", "Retention & Holds", "MRM retention policy assignments, litigation hold, and recovery settings.")
+    ];
+
+    private bool _busy;
+    private DataExportResultDto? _lastExport;
+    private LegacyImportResultDto? _importResult;
+    private string _importJson = string.Empty;
+    private string? _error;
+
+    private async Task DownloadReportAsync(string reportType, string format)
+    {
+        _busy = true;
+        _error = null;
+        try
+        {
+            var result = await Api.ExportReportAsync(reportType, format, UiState.ActiveScopeId);
+            _lastExport = result;
+            await JS.InvokeVoidAsync("mailboxDashboard.downloadTextFile", result.FileName, result.ContentType, result.Content);
+        }
+        catch (Exception ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task CopyHashAsync()
+    {
+        if (_lastExport is not null)
+            await JS.InvokeVoidAsync("mailboxDashboard.copyText", _lastExport.Sha256);
+    }
+
+    private async Task OnFileSelectedAsync(InputFileChangeEventArgs e)
+    {
+        _error = null;
+        try
+        {
+            using var stream = e.File.OpenReadStream(maxAllowedSize: 25 * 1024 * 1024);
+            using var reader = new StreamReader(stream);
+            _importJson = await reader.ReadToEndAsync();
+        }
+        catch (Exception ex)
+        {
+            _error = $"Could not read file: {ex.Message}";
+        }
+    }
+
+    private async Task RunImportAsync()
+    {
+        _busy = true;
+        _error = null;
+        _importResult = null;
+        try
+        {
+            _importResult = await Api.ImportLegacyJsonAsync(_importJson);
+            var health = await Api.GetCollectionHealthAsync();
+            UiState.SetCollectionHealth(health);
+        }
+        catch (Exception ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}

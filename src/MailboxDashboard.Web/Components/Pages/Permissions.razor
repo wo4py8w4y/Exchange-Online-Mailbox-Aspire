@@ -1,0 +1,138 @@
+@page "/permissions"
+@implements IDisposable
+@inject MailboxApiClient Api
+@inject DashboardUiState UiState
+
+<PageTitle>Permissions &amp; Access Map — Exchange Control Center</PageTitle>
+
+<section class="card">
+    <div class="card-head">
+        <div>
+            <h2>Mailbox permissions &amp; delegation access map</h2>
+            <p>Full Access, Send As, and Send on Behalf rights — search matches both mailboxes and delegate principals</p>
+        </div>
+        <div class="filter-row">
+            <button type="button" class="chip-btn @(_view == "map" ? "active" : "")" @onclick='() => _view = "map"'>Access Map</button>
+            <button type="button" class="chip-btn @(_view == "table" ? "active" : "")" @onclick='() => _view = "table"'>Delegation Table</button>
+        </div>
+    </div>
+
+    @if (_accessMap is not null)
+    {
+        <div class="grid grid-3" style="margin-bottom:16px;">
+            <div class="card" style="background:var(--surface-2);">
+                <div class="kpi-label">Delegate Principals</div>
+                <div class="kpi-value">@_accessMap.PrincipalCount</div>
+            </div>
+            <div class="card" style="background:var(--surface-2);">
+                <div class="kpi-label">Total Delegations</div>
+                <div class="kpi-value">@_accessMap.DelegationCount</div>
+            </div>
+            <div class="card" style="background:var(--surface-2);">
+                <div class="kpi-label">Mailboxes with Delegates</div>
+                <div class="kpi-value">@_accessMap.MailboxesWithDelegatesCount</div>
+            </div>
+        </div>
+    }
+
+    @if (_view == "map" && _accessMap is not null)
+    {
+        <div class="grid grid-2">
+            @foreach (var principal in _accessMap.Principals.Take(40))
+            {
+                <article class="card" style="background:var(--surface-2);">
+                    <div class="card-head" style="margin-bottom:10px;">
+                        <div>
+                            <strong class="mono">@principal.DelegateUser</strong>
+                            <p>@principal.MailboxCount mailbox(es)</p>
+                        </div>
+                        <div class="filter-row">
+                            @if (principal.FullAccessCount > 0)
+                            {
+                                <StatusBadge Value="FullAccess" Label="@($"Full ({principal.FullAccessCount})")" />
+                            }
+                            @if (principal.SendAsCount > 0)
+                            {
+                                <StatusBadge Value="SendAs" Label="@($"SendAs ({principal.SendAsCount})")" />
+                            }
+                            @if (principal.SendOnBehalfCount > 0)
+                            {
+                                <StatusBadge Value="SendOnBehalf" Label="@($"Behalf ({principal.SendOnBehalfCount})")" />
+                            }
+                        </div>
+                    </div>
+                    <div style="display:grid; gap:6px;">
+                        @foreach (var link in principal.Mailboxes)
+                        {
+                            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; font-size:12.5px; padding:6px 8px; border-radius:8px; background:var(--surface); border:1px solid var(--border);">
+                                <a href="mailbox/@link.ExchangeGuid">@link.DisplayName</a>
+                                <div class="filter-row">
+                                    @foreach (var kind in link.PermissionKinds)
+                                    {
+                                        <StatusBadge Value="@kind" />
+                                    }
+                                </div>
+                            </div>
+                        }
+                    </div>
+                </article>
+            }
+        </div>
+    }
+    else if (_permissions is not null)
+    {
+        <div class="table-wrap">
+            <table>
+                <thead>
+                    <tr>
+                        <th>Delegate Principal</th>
+                        <th>Target Mailbox</th>
+                        <th>Kind</th>
+                        <th>Access Rights</th>
+                        <th>Inherited</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var p in _permissions.Take(200))
+                    {
+                        <tr>
+                            <td class="mono">@p.DelegateUser</td>
+                            <td>
+                                <a href="mailbox/@p.ExchangeGuid"><strong>@p.MailboxDisplayName</strong></a>
+                                <div class="muted mono">@p.MailboxSmtpAddress</div>
+                            </td>
+                            <td><StatusBadge Value="@p.PermissionKind" /></td>
+                            <td>@string.Join(", ", p.AccessRights)</td>
+                            <td>@(p.IsInherited ? "Yes" : "No")</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+</section>
+
+@code {
+    private AccessMapResponse? _accessMap;
+    private IReadOnlyList<MailboxPermissionDto>? _permissions;
+    private string _view = "map";
+
+    protected override async Task OnInitializedAsync()
+    {
+        UiState.OnChange += HandleChange;
+        await LoadAsync();
+    }
+
+    private void HandleChange() => _ = InvokeAsync(async () => { await LoadAsync(); StateHasChanged(); });
+
+    private async Task LoadAsync()
+    {
+        var mapTask = Api.GetAccessMapAsync(UiState.ActiveScopeId, UiState.SearchQuery);
+        var permTask = Api.GetPermissionsAsync(UiState.ActiveScopeId, UiState.SearchQuery);
+        await Task.WhenAll(mapTask, permTask);
+        _accessMap = mapTask.Result;
+        _permissions = permTask.Result;
+    }
+
+    public void Dispose() => UiState.OnChange -= HandleChange;
+}
