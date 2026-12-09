@@ -1,6 +1,6 @@
 @page "/"
 @implements IDisposable
-@inject MailboxApiClient Api
+@inject IMailboxDashboardClient Api
 @inject DashboardUiState UiState
 
 <PageTitle>Overview — Exchange Control Center</PageTitle>
@@ -353,7 +353,7 @@ else if (_overview is not null)
 
     protected override async Task OnInitializedAsync()
     {
-        UiState.OnChange += HandleUiStateChanged;
+        UiState.OnFilterChanged += HandleUiStateChanged;
         await LoadAllAsync();
     }
 
@@ -427,5 +427,5 @@ else if (_overview is not null)
 
     private string SortArrow(string col) => _sortBy == col ? (_sortDir == "asc" ? "▲" : "▼") : "";
 
-    public void Dispose() => UiState.OnChange -= HandleUiStateChanged;
+    public void Dispose() => UiState.OnFilterChanged -= HandleUiStateChanged;
 }

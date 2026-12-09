@@ -1,6 +1,6 @@
 @page "/permissions"
 @implements IDisposable
-@inject MailboxApiClient Api
+@inject IMailboxDashboardClient Api
 @inject DashboardUiState UiState
 
 <PageTitle>Permissions &amp; Access Map — Exchange Control Center</PageTitle>
@@ -119,7 +119,7 @@
 
     protected override async Task OnInitializedAsync()
     {
-        UiState.OnChange += HandleChange;
+        UiState.OnFilterChanged += HandleChange;
         await LoadAsync();
     }
 
@@ -134,5 +134,5 @@
         _permissions = permTask.Result;
     }
 
-    public void Dispose() => UiState.OnChange -= HandleChange;
+    public void Dispose() => UiState.OnFilterChanged -= HandleChange;
 }

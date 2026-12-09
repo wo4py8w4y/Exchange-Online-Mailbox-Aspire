@@ -1,5 +1,5 @@
 @page "/mailbox/{ExchangeGuid:guid}"
-@inject MailboxApiClient Api
+@inject IMailboxDashboardClient Api
 
 <PageTitle>@(_detail?.Summary.DisplayName ?? "Mailbox detail") — Exchange Control Center</PageTitle>
 

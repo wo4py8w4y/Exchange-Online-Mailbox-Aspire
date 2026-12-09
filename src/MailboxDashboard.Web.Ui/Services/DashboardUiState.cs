@@ -1,6 +1,6 @@
 using MailboxDashboard.Core.Models;
 
-namespace MailboxDashboard.Web.Services;
+namespace MailboxDashboard.Web.Ui.Services;
 
 public sealed record ThemeDefinition(
     string Id,
@@ -32,49 +32,63 @@ public sealed class DashboardUiState
     public IReadOnlyList<ScopeDefinition> Scopes { get; private set; } = [];
     public CollectionHealthDto? CollectionHealth { get; private set; }
 
+    /// <summary>Fires for shell/chrome updates (theme, density, scopes list, collection health, or filters).</summary>
     public event Action? OnChange;
+
+    /// <summary>Fires only when active data filters (ActiveScopeId or SearchQuery) change.</summary>
+    public event Action? OnFilterChanged;
 
     public string ActiveScopeName => Scopes.FirstOrDefault(s => s.Id == ActiveScopeId)?.Name ?? "All Mailboxes";
 
     public void SetScopes(IReadOnlyList<ScopeDefinition> scopes)
     {
         Scopes = scopes;
-        Notify();
+        OnChange?.Invoke();
     }
 
     public void SetCollectionHealth(CollectionHealthDto health)
     {
+        if (CollectionHealth is not null &&
+            CollectionHealth.RunId == health.RunId &&
+            CollectionHealth.State == health.State &&
+            CollectionHealth.CompletedUtc == health.CompletedUtc)
+        {
+            return;
+        }
+
         CollectionHealth = health;
-        Notify();
+        OnChange?.Invoke();
     }
 
     public void SetScope(string scopeId)
     {
-        if (ActiveScopeId == scopeId) return;
-        ActiveScopeId = string.IsNullOrWhiteSpace(scopeId) ? "all" : scopeId;
-        Notify();
+        var normalized = string.IsNullOrWhiteSpace(scopeId) ? "all" : scopeId;
+        if (ActiveScopeId == normalized) return;
+        ActiveScopeId = normalized;
+        OnChange?.Invoke();
+        OnFilterChanged?.Invoke();
     }
 
     public void SetSearch(string query)
     {
-        if (SearchQuery == query) return;
-        SearchQuery = query ?? string.Empty;
-        Notify();
+        var normalized = query ?? string.Empty;
+        if (SearchQuery == normalized) return;
+        SearchQuery = normalized;
+        OnChange?.Invoke();
+        OnFilterChanged?.Invoke();
     }
 
     public void SetTheme(string themeId)
     {
         if (ActiveThemeId == themeId) return;
         ActiveThemeId = themeId;
-        Notify();
+        OnChange?.Invoke();
     }
 
     public void SetDensity(string density)
     {
         if (Density == density) return;
         Density = density;
-        Notify();
+        OnChange?.Invoke();
     }
-
-    private void Notify() => OnChange?.Invoke();
 }

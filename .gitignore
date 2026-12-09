@@ -11,6 +11,7 @@ obj/
 *.db-wal
 data/
 logs/
+dist/
 TestResults/
 coverage/
 

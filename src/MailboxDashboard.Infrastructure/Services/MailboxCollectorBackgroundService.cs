@@ -2,32 +2,32 @@ using MailboxDashboard.Core.Models;
 using MailboxDashboard.Core.Options;
 using MailboxDashboard.Infrastructure.Collectors;
 using MailboxDashboard.Infrastructure.Data;
-using MailboxDashboard.Infrastructure.Services;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
-namespace MailboxDashboard.CollectorWorker;
+namespace MailboxDashboard.Infrastructure.Services;
 
-public sealed class Worker(
+public sealed class MailboxCollectorBackgroundService(
     IServiceScopeFactory scopeFactory,
     IOptions<MailboxDashboardOptions> options,
-    ILogger<Worker> logger) : BackgroundService
+    ILogger<MailboxCollectorBackgroundService> logger) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         var cfg = options.Value.Collection;
         logger.LogInformation(
-            "MailboxDashboard CollectorWorker started (DefaultCollector={Collector}, Scheduled={Enabled}, Interval={Interval}m).",
+            "MailboxDashboard background collector started (DefaultCollector={Collector}, Scheduled={Enabled}, Interval={Interval}m).",
             cfg.DefaultCollector, cfg.EnableScheduledCollection, cfg.IntervalMinutes);
 
-        // Give ApiService a moment if starting concurrently
         await Task.Delay(TimeSpan.FromSeconds(3), stoppingToken);
-
         await EnsureSeededIfEmptyAsync(stoppingToken);
 
         if (!cfg.EnableScheduledCollection)
         {
-            logger.LogInformation("Scheduled collection is disabled. Worker standing by.");
+            logger.LogInformation("Scheduled collection is disabled. Collector worker standing by.");
             await Task.Delay(Timeout.Infinite, stoppingToken);
             return;
         }

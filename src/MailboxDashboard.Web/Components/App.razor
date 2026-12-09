@@ -13,7 +13,7 @@
             document.documentElement.dataset.density = localStorage.getItem("mailboxAspireDensity") || "comfortable";
         } catch {}
     </script>
-    <link rel="stylesheet" href="@Assets["app.css"]" />
+    <link rel="stylesheet" href="@Assets["_content/MailboxDashboard.Web.Ui/app.css"]" />
     <link rel="stylesheet" href="@Assets["MailboxDashboard.Web.styles.css"]" />
     <ImportMap />
     <HeadOutlet @rendermode="InteractiveServer" />
@@ -22,7 +22,7 @@
 <body>
     <Routes @rendermode="InteractiveServer" />
     <ReconnectModal />
-    <script src="@Assets["dashboard.js"]"></script>
+    <script src="@Assets["_content/MailboxDashboard.Web.Ui/dashboard.js"]"></script>
     <script src="@Assets["_framework/blazor.web.js"]"></script>
 </body>
 

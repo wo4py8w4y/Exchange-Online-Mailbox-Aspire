@@ -1,4 +1,3 @@
-using MailboxDashboard.CollectorWorker;
 using MailboxDashboard.Infrastructure.Data;
 using MailboxDashboard.Infrastructure.Services;
 
@@ -16,7 +15,7 @@ else
     builder.Services.AddDistributedMemoryCache();
 }
 
-builder.Services.AddHostedService<Worker>();
+builder.Services.AddHostedService<MailboxCollectorBackgroundService>();
 
 var host = builder.Build();
 await host.Services.InitializeMailboxDatabaseAsync();

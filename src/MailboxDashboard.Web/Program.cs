@@ -1,5 +1,6 @@
+using MailboxDashboard.Core.Services;
 using MailboxDashboard.Web.Components;
-using MailboxDashboard.Web.Services;
+using MailboxDashboard.Web.Ui.Services;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -19,7 +20,7 @@ builder.Services.AddRazorComponents()
 
 builder.Services.AddScoped<DashboardUiState>();
 
-builder.Services.AddHttpClient<MailboxApiClient>(client =>
+builder.Services.AddHttpClient<IMailboxDashboardClient, MailboxApiClient>(client =>
 {
     // Resolved via Aspire Service Discovery ("apiservice")
     client.BaseAddress = new Uri("https+http://apiservice");
@@ -40,7 +41,8 @@ app.UseOutputCache();
 
 app.MapStaticAssets();
 app.MapRazorComponents<App>()
-    .AddInteractiveServerRenderMode();
+    .AddInteractiveServerRenderMode()
+    .AddAdditionalAssemblies(typeof(DashboardUiState).Assembly);
 
 app.MapDefaultEndpoints();
 

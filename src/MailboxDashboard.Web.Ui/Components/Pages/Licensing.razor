@@ -1,6 +1,6 @@
 @page "/licensing"
 @implements IDisposable
-@inject MailboxApiClient Api
+@inject IMailboxDashboardClient Api
 @inject DashboardUiState UiState
 
 <PageTitle>Licensing — Exchange Control Center</PageTitle>
@@ -90,11 +90,11 @@
 
     protected override async Task OnInitializedAsync()
     {
-        UiState.OnChange += HandleChange;
+        UiState.OnFilterChanged += HandleChange;
         await LoadAsync();
     }
 
     private void HandleChange() => _ = InvokeAsync(async () => { await LoadAsync(); StateHasChanged(); });
     private async Task LoadAsync() => _report = await Api.GetLicensingAsync(UiState.ActiveScopeId);
-    public void Dispose() => UiState.OnChange -= HandleChange;
+    public void Dispose() => UiState.OnFilterChanged -= HandleChange;
 }

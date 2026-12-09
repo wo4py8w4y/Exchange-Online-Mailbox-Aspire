@@ -1,10 +1,11 @@
 using System.Net.Http.Json;
 using System.Text;
 using MailboxDashboard.Core.Models;
+using MailboxDashboard.Core.Services;
 
-namespace MailboxDashboard.Web.Services;
+namespace MailboxDashboard.Web.Ui.Services;
 
-public sealed class MailboxApiClient(HttpClient httpClient)
+public sealed class MailboxApiClient(HttpClient httpClient) : IMailboxDashboardClient
 {
     public async Task<OverviewResponse> GetOverviewAsync(string? scope = null, string? query = null, CancellationToken ct = default)
     {

@@ -6,6 +6,8 @@
     <Project Path="src/MailboxDashboard.Core/MailboxDashboard.Core.csproj" />
     <Project Path="src/MailboxDashboard.Infrastructure/MailboxDashboard.Infrastructure.csproj" />
     <Project Path="src/MailboxDashboard.ServiceDefaults/MailboxDashboard.ServiceDefaults.csproj" />
+    <Project Path="src/MailboxDashboard.Standalone/MailboxDashboard.Standalone.csproj" />
+    <Project Path="src/MailboxDashboard.Web.Ui/MailboxDashboard.Web.Ui.csproj" />
     <Project Path="src/MailboxDashboard.Web/MailboxDashboard.Web.csproj" />
   </Folder>
   <Folder Name="/tests/">

@@ -38,7 +38,9 @@ A distributed, observable **.NET 10 + Microsoft Aspire 13.6.5** re-architecture 
 | `src/MailboxDashboard.Infrastructure` | Dual-provider `MailboxDbContext` (PostgreSQL + SQLite), `DemoDataMailboxCollector`, `MicrosoftGraphMailboxCollector`, `ExchangeOnlinePowerShellCollector`, `AlertNotificationService`, `CollectionOrchestrator`, and `MailboxQueryService`. |
 | `src/MailboxDashboard.ApiService` | RESTful Minimal API (`/api/v1/*`) with Redis distributed caching, OpenAPI, on-demand collection triggers, validation/repair, and report exports. |
 | `src/MailboxDashboard.CollectorWorker` | Background worker running scheduled mailbox collections and emitting OpenTelemetry metrics & traces into the Aspire Dashboard. |
-| `src/MailboxDashboard.Web` | Blazor Interactive Server **Exchange Control Center** with 6 ECC themes, live SVG charts, sortable/filterable mailbox tables, Access Map, Thresholds, Licensing, Retention, Reports/Backups, and Collector Control. |
+| `src/MailboxDashboard.Web` | Blazor Interactive Server **Exchange Control Center** Aspire frontend referencing `MailboxDashboard.Web.Ui`. |
+| `src/MailboxDashboard.Web.Ui` | Shared Razor Class Library containing all Exchange Control Center pages, SVG charts, themes, and UI state. |
+| `src/MailboxDashboard.Standalone` | Self-contained all-in-one host (`MailboxDashboard.exe`) bundling Blazor UI + Minimal API + Background Collector + SQLite/PostgreSQL + Windows Service support for easy single-machine distribution. |
 | `tests/MailboxDashboard.Tests` | xUnit unit and end-to-end API integration tests. |
 
 ---
@@ -64,7 +66,21 @@ Aspire launches the **Aspire Dashboard** (logs, distributed traces, custom metri
 dotnet run --project src/MailboxDashboard.AppHost -- --UseSqliteFallback=true
 ```
 
-### 3. Run unit and integration tests
+### 3. Build a Distributable Self-Contained Executable (`win-x64`)
+
+Build an all-in-one `MailboxDashboard.exe` (no .NET runtime or Docker required on the target Windows host) with Windows Service installation scripts:
+
+```bash
+# Linux / macOS:
+./scripts/publish-standalone.sh win-x64
+
+# Windows PowerShell:
+.\scripts\Publish-Standalone.ps1 -Runtime win-x64
+```
+
+Output is written to `dist/win-x64/` and packaged as `dist/MailboxDashboard-win-x64.zip` with a `.sha256` checksum. See [scripts/HOSTING.md](scripts/HOSTING.md) for target-host deployment and Windows Service installation.
+
+### 4. Run unit and integration tests
 
 ```bash
 dotnet test MailboxDashboard.slnx

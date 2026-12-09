@@ -13,6 +13,7 @@
   <ItemGroup>
     <ProjectReference Include="..\MailboxDashboard.Core\MailboxDashboard.Core.csproj" />
     <ProjectReference Include="..\MailboxDashboard.ServiceDefaults\MailboxDashboard.ServiceDefaults.csproj" />
+    <ProjectReference Include="..\MailboxDashboard.Web.Ui\MailboxDashboard.Web.Ui.csproj" />
   </ItemGroup>
 
 </Project>

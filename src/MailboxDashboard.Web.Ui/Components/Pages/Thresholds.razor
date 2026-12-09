@@ -1,6 +1,6 @@
 @page "/thresholds"
 @implements IDisposable
-@inject MailboxApiClient Api
+@inject IMailboxDashboardClient Api
 @inject DashboardUiState UiState
 
 <PageTitle>Thresholds &amp; Alerts — Exchange Control Center</PageTitle>
@@ -125,7 +125,7 @@
 
     protected override async Task OnInitializedAsync()
     {
-        UiState.OnChange += HandleChange;
+        UiState.OnFilterChanged += HandleChange;
         await LoadAsync();
     }
 
@@ -137,5 +137,5 @@
         _report = await Api.GetThresholdsAsync(UiState.ActiveScopeId, _warn, _crit);
     }
 
-    public void Dispose() => UiState.OnChange -= HandleChange;
+    public void Dispose() => UiState.OnFilterChanged -= HandleChange;
 }

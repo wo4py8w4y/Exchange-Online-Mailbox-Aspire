@@ -1,0 +1,15 @@
+<Router AppAssembly="typeof(Program).Assembly"
+        AdditionalAssemblies="new[] { typeof(MailboxDashboard.Web.Ui.Services.DashboardUiState).Assembly }">
+    <Found Context="routeData">
+        <RouteView RouteData="routeData" DefaultLayout="typeof(MailboxDashboard.Web.Ui.Components.Layout.MainLayout)" />
+        <FocusOnNavigate RouteData="routeData" Selector="h1" />
+    </Found>
+    <NotFound>
+        <LayoutView Layout="typeof(MailboxDashboard.Web.Ui.Components.Layout.MainLayout)">
+            <div class="card">
+                <h2>Page not found</h2>
+                <p class="muted">The requested view does not exist. <a href="">Return to Overview</a>.</p>
+            </div>
+        </LayoutView>
+    </NotFound>
+</Router>
