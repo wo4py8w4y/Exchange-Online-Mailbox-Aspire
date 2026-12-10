@@ -1,0 +1,86 @@
+@using System.Globalization
+@inject NavigationManager Nav
+
+@if (Consumers is null || Consumers.Count == 0)
+{
+    <p class="muted">No storage consumer records available.</p>
+}
+else
+{
+    var top = Consumers.Take(6).ToList();
+    // Honeycomb hex layout coordinates (flat-top / pointy-top cluster inspired by reference)
+    var slots = new (double X, double Y, double R, string Color)[]
+    {
+        (132, 74, 48, "var(--neon-blue, var(--primary-2))"),
+        (222, 74, 48, "var(--neon-amber, var(--warn))"),
+        (177, 148, 48, "var(--neon-violet, var(--primary))"),
+        (267, 148, 48, "var(--neon-coral, var(--over))"),
+        (87, 148, 42, "var(--neon-cyan, var(--ok))"),
+        (312, 74, 40, "var(--neon-emerald, var(--ok))")
+    };
+    var uid = $"hx-{Guid.NewGuid():N}"[..10];
+
+    string HexPoints(double cx, double cy, double r)
+    {
+        var pts = new string[6];
+        for (var i = 0; i < 6; i++)
+        {
+            var angle = Math.PI / 180.0 * (60 * i - 30);
+            pts[i] = $"{F(cx + r * Math.Cos(angle))},{F(cy + r * Math.Sin(angle))}";
+        }
+        return string.Join(" ", pts);
+    }
+
+    <svg viewBox="0 0 385 215" style="width:100%; height:auto; display:block;" role="img" aria-label="Top storage consumer honeycomb">
+        <defs>
+            <filter id="@($"{uid}-glow")" x="-25%" y="-25%" width="150%" height="150%">
+                <feGaussianBlur stdDeviation="3.2" result="b" />
+                <feMerge>
+                    <feMergeNode in="b" />
+                    <feMergeNode in="SourceGraphic" />
+                </feMerge>
+            </filter>
+        </defs>
+
+        <!-- Decorative ambient outer ghost hexes -->
+        <polygon points="@HexPoints(42, 74, 30)" fill="none" stroke="var(--grid)" stroke-width="1" />
+        <polygon points="@HexPoints(350, 148, 28)" fill="none" stroke="var(--grid)" stroke-width="1" />
+
+        @for (var i = 0; i < top.Count && i < slots.Length; i++)
+        {
+            var mb = top[i];
+            var sl = slots[i];
+            var guid = mb.ExchangeGuid;
+            <g class="hex-tile" @onclick='() => Nav.NavigateTo($"mailbox/{guid:D}")'>
+                <title>@mb.DisplayName (@mb.PrimarySmtpAddress) — @mb.TotalGb.ToString("N2") GB</title>
+                <polygon points="@HexPoints(sl.X, sl.Y, sl.R)"
+                         fill="@sl.Color" fill-opacity="0.16"
+                         stroke="@sl.Color" stroke-width="2.2"
+                         filter="url(#@($"{uid}-glow"))" />
+                <text x="@F(sl.X)" y="@F(sl.Y - 6)" text-anchor="middle" fill="var(--text)" font-size="10.5" font-weight="700">
+                    @ShortName(mb.DisplayName)
+                </text>
+                <text x="@F(sl.X)" y="@F(sl.Y + 12)" text-anchor="middle" fill="@sl.Color" font-size="13" font-weight="800">
+                    @($"{mb.TotalGb:N1} GB")
+                </text>
+                <text x="@F(sl.X)" y="@F(sl.Y + 25)" text-anchor="middle" fill="var(--text-2)" font-size="9">
+                    @(mb.UsagePercent.HasValue ? $"{mb.UsagePercent.Value:F0}% quota" : "Unlimited")
+                </text>
+            </g>
+        }
+    </svg>
+}
+
+@code {
+    [Parameter] public IReadOnlyList<TopConsumerDto>? Consumers { get; set; }
+
+    private static string ShortName(string name)
+    {
+        if (string.IsNullOrWhiteSpace(name)) return "Mailbox";
+        var parts = name.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        var compact = parts.Length >= 2 ? $"{parts[0]} {parts[1]}" : name;
+        return compact.Length <= 13 ? compact : compact[..12] + "…";
+    }
+
+    private static string F(double v) => v.ToString("F1", CultureInfo.InvariantCulture);
+}

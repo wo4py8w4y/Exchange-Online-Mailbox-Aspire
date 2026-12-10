@@ -1,0 +1,429 @@
+@using System.Globalization
+@inject NavigationManager Nav
+@inject IJSRuntime JS
+
+<div class="mindmap-shell">
+    <div class="mindmap-toolbar">
+        <div class="filter-row">
+            <label style="font-size:12px; display:inline-flex; align-items:center; gap:7px;">
+                <span class="muted">Depth Limit:</span>
+                <input type="range" min="1" max="5" step="1" @bind="_depth" @bind:event="oninput" style="width:96px;" />
+                <span class="badge mono">@(_depth >= 5 ? "All hops" : $"{_depth} hop{(_depth == 1 ? "" : "s")}")</span>
+            </label>
+
+            <label style="font-size:12px; display:inline-flex; align-items:center; gap:7px;">
+                <span class="muted">Per Ring:</span>
+                <input type="range" min="6" max="40" step="2" @bind="_ringCap" @bind:event="oninput" style="width:80px;" />
+                <span class="mono muted">@_ringCap</span>
+            </label>
+
+            <select class="select" style="height:32px; font-size:12px; max-width:240px;" value="@_seedKey" @onchange="OnSeedChanged" aria-label="Center seed node">
+                @foreach (var opt in _seedOptions.Take(120))
+                {
+                    <option value="@opt.Key">@opt.Label</option>
+                }
+            </select>
+
+            <button type="button" class="chip-btn @(_monochrome ? "active" : "")" @onclick="() => _monochrome = !_monochrome">
+                @(_monochrome ? "Monochrome (B&W)" : "Neon Colors")
+            </button>
+        </div>
+
+        <div class="filter-row">
+            <button type="button" class="btn btn-sm" @onclick="ZoomOutAsync">-</button>
+            <span id="@($"{_viewportId}-zoom")" class="mono muted" style="min-width:42px; text-align:center;">100%</span>
+            <button type="button" class="btn btn-sm" @onclick="ZoomInAsync">+</button>
+            <button type="button" class="btn btn-sm" @onclick="ResetZoomAsync">Fit</button>
+            <button type="button" class="btn btn-sm" @onclick="ExportSvgAsync">SVG</button>
+            <button type="button" class="btn btn-sm btn-primary" @onclick="ExportPngAsync">PNG</button>
+        </div>
+    </div>
+
+    @if (Permissions.Count == 0)
+    {
+        <div class="mindmap-empty">
+            <p class="muted">No delegation links match the current scope or filters.</p>
+        </div>
+    }
+    else
+    {
+        @RenderCircularHierarchy()
+    }
+</div>
+
+@code {
+    [Parameter] public IReadOnlyList<MailboxPermissionDto> Permissions { get; set; } = [];
+
+    private sealed record GraphNode(string Key, string Label, string Subtitle, bool IsDelegate, Guid? MailboxGuid);
+    private sealed record GraphEdge(string Source, string Target, string Kind);
+    private sealed record SeedOption(string Key, string Label);
+
+    private readonly string _viewportId = $"dch-vp-{Guid.NewGuid():N}";
+    private readonly string _svgId = $"dch-svg-{Guid.NewGuid():N}";
+
+    private int _depth = 2;
+    private int _ringCap = 18;
+    private bool _monochrome = true;
+    private string _seedKey = string.Empty;
+    private string? _selectedKey;
+
+    private Dictionary<string, GraphNode> _nodes = new(StringComparer.OrdinalIgnoreCase);
+    private List<GraphEdge> _edges = [];
+    private List<SeedOption> _seedOptions = [];
+
+    protected override void OnParametersSet()
+    {
+        _nodes = new Dictionary<string, GraphNode>(StringComparer.OrdinalIgnoreCase);
+        _edges = [];
+
+        foreach (var p in Permissions)
+        {
+            var mbKey = $"mb:{p.ExchangeGuid:D}";
+            var usrKey = $"usr:{p.DelegateUser.ToLowerInvariant()}";
+
+            _nodes.TryAdd(mbKey, new GraphNode(mbKey, p.MailboxDisplayName, p.MailboxSmtpAddress, false, p.ExchangeGuid));
+            _nodes.TryAdd(usrKey, new GraphNode(usrKey, p.DelegateUser, "Delegate principal", true, null));
+            _edges.Add(new GraphEdge(usrKey, mbKey, p.PermissionKind));
+        }
+
+        var degree = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        foreach (var e in _edges)
+        {
+            degree[e.Source] = degree.GetValueOrDefault(e.Source) + 1;
+            degree[e.Target] = degree.GetValueOrDefault(e.Target) + 1;
+        }
+
+        _seedOptions = _nodes.Values
+            .OrderByDescending(n => degree.GetValueOrDefault(n.Key))
+            .ThenBy(n => n.Label, StringComparer.OrdinalIgnoreCase)
+            .Select(n => new SeedOption(n.Key, $"{(n.IsDelegate ? "[User] " : "[Mailbox] ")}{n.Label} ({degree.GetValueOrDefault(n.Key)})"))
+            .ToList();
+
+        if (string.IsNullOrEmpty(_seedKey) || !_nodes.ContainsKey(_seedKey))
+            _seedKey = _seedOptions.FirstOrDefault()?.Key ?? string.Empty;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (Permissions.Count > 0)
+        {
+            try { await JS.InvokeVoidAsync("mailboxDashboard.initMindMap", _viewportId); }
+            catch { }
+        }
+    }
+
+    private void OnSeedChanged(ChangeEventArgs e)
+    {
+        _seedKey = e.Value?.ToString() ?? string.Empty;
+        _selectedKey = null;
+    }
+
+    private void ClickNode(string key)
+    {
+        if (_seedKey.Equals(key, StringComparison.OrdinalIgnoreCase))
+        {
+            if (_nodes.TryGetValue(key, out var node) && node.MailboxGuid.HasValue)
+                Nav.NavigateTo($"mailbox/{node.MailboxGuid.Value:D}");
+            return;
+        }
+        _seedKey = key;
+        _selectedKey = key;
+    }
+
+    private Task ZoomInAsync() => JS.InvokeVoidAsync("mailboxDashboard.zoomMindMap", _viewportId, 1.18).AsTask();
+    private Task ZoomOutAsync() => JS.InvokeVoidAsync("mailboxDashboard.zoomMindMap", _viewportId, 0.85).AsTask();
+    private Task ResetZoomAsync() => JS.InvokeVoidAsync("mailboxDashboard.resetMindMap", _viewportId).AsTask();
+    private Task ExportSvgAsync() => JS.InvokeVoidAsync("mailboxDashboard.exportMindMapSvg", _svgId, "circular-permission-hierarchy.svg").AsTask();
+    private Task ExportPngAsync() => JS.InvokeVoidAsync("mailboxDashboard.exportMindMapPng", _svgId, "circular-permission-hierarchy.png").AsTask();
+
+    private RenderFragment RenderCircularHierarchy() => builder =>
+    {
+        var maxDepth = _depth >= 5 ? 99 : _depth;
+        var adj = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+        foreach (var e in _edges)
+        {
+            if (!adj.TryGetValue(e.Source, out var ls)) adj[e.Source] = ls = [];
+            if (!adj.TryGetValue(e.Target, out var lt)) adj[e.Target] = lt = [];
+            ls.Add(e.Target);
+            lt.Add(e.Source);
+        }
+
+        var levels = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        var parents = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var countPerRing = new Dictionary<int, int>();
+
+        if (_nodes.ContainsKey(_seedKey))
+        {
+            levels[_seedKey] = 0;
+            countPerRing[0] = 1;
+            var queue = new Queue<string>();
+            queue.Enqueue(_seedKey);
+
+            while (queue.Count > 0)
+            {
+                var cur = queue.Dequeue();
+                var curDepth = levels[cur];
+                if (curDepth >= maxDepth) continue;
+
+                if (!adj.TryGetValue(cur, out var neighbors)) continue;
+                foreach (var nb in neighbors)
+                {
+                    if (levels.ContainsKey(nb)) continue;
+                    var nextRing = curDepth + 1;
+                    var curCount = countPerRing.GetValueOrDefault(nextRing);
+                    if (_depth < 5 && curCount >= _ringCap) continue;
+                    levels[nb] = nextRing;
+                    parents[nb] = cur;
+                    countPerRing[nextRing] = curCount + 1;
+                    queue.Enqueue(nb);
+                }
+            }
+        }
+
+        var subEdges = _edges.Where(e => levels.ContainsKey(e.Source) && levels.ContainsKey(e.Target)).ToList();
+        var maxRing = levels.Values.DefaultIfEmpty(0).Max();
+
+        const double size = 960.0;
+        const double cx = size / 2.0;
+        const double cy = size / 2.0;
+        var outerR = maxRing <= 1 ? 235.0 : maxRing == 2 ? 305.0 : 350.0;
+
+        var pos = new Dictionary<string, (double X, double Y, double Angle, int Ring)>(StringComparer.OrdinalIgnoreCase);
+        var angleOf = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+
+        if (levels.ContainsKey(_seedKey))
+        {
+            pos[_seedKey] = (cx, cy, -Math.PI / 2, 0);
+            angleOf[_seedKey] = -Math.PI / 2;
+        }
+
+        for (var r = 1; r <= maxRing; r++)
+        {
+            var ringNodes = levels.Where(kv => kv.Value == r).Select(kv => _nodes[kv.Key]).ToList();
+            ringNodes.Sort((a, b) =>
+            {
+                var pa = parents.TryGetValue(a.Key, out var pkA) && angleOf.TryGetValue(pkA, out var angA) ? angA : 0.0;
+                var pb = parents.TryGetValue(b.Key, out var pkB) && angleOf.TryGetValue(pkB, out var angB) ? angB : 0.0;
+                var cmp = pa.CompareTo(pb);
+                return cmp != 0 ? cmp : string.Compare(a.Label, b.Label, StringComparison.OrdinalIgnoreCase);
+            });
+
+            var ringRadius = (outerR * r) / Math.Max(1, maxRing);
+            for (var i = 0; i < ringNodes.Count; i++)
+            {
+                var ang = (i / (double)Math.Max(1, ringNodes.Count)) * Math.PI * 2 - Math.PI / 2;
+                pos[ringNodes[i].Key] = (cx + ringRadius * Math.Cos(ang), cy + ringRadius * Math.Sin(ang), ang, r);
+                angleOf[ringNodes[i].Key] = ang;
+            }
+        }
+
+        var baseOpacity = subEdges.Count > 150 ? "0.22" : subEdges.Count > 60 ? "0.34" : "0.52";
+
+        builder.OpenElement(0, "div");
+        builder.AddAttribute(1, "class", "mindmap-canvas");
+
+        builder.OpenElement(2, "div");
+        builder.AddAttribute(3, "id", _viewportId);
+        builder.AddAttribute(4, "class", "mindmap-viewport");
+        builder.AddAttribute(5, "style", "height:600px;");
+
+        builder.OpenElement(6, "div");
+        builder.AddAttribute(7, "class", "mindmap-stage");
+
+        builder.OpenElement(8, "svg");
+        builder.AddAttribute(9, "id", _svgId);
+        builder.AddAttribute(10, "viewBox", $"0 0 {F(size)} {F(size)}");
+        builder.AddAttribute(11, "style", "width:100%; max-width:760px; max-height:100%; height:auto; display:block;");
+        builder.AddAttribute(12, "role", "img");
+        builder.AddAttribute(13, "aria-label", "Dynamic concentric circular permission hierarchy");
+
+        // Concentric depth guides
+        for (var r = 1; r <= maxRing; r++)
+        {
+            var rr = (outerR * r) / Math.Max(1, maxRing);
+            builder.OpenElement(20, "circle");
+            builder.AddAttribute(21, "cx", F(cx));
+            builder.AddAttribute(22, "cy", F(cy));
+            builder.AddAttribute(23, "r", F(rr));
+            builder.AddAttribute(24, "fill", "none");
+            builder.AddAttribute(25, "stroke", "var(--grid)");
+            builder.AddAttribute(26, "stroke-width", "1");
+            builder.AddAttribute(27, "stroke-dasharray", "3 5");
+            builder.CloseElement();
+
+            builder.OpenElement(28, "text");
+            builder.AddAttribute(29, "x", F(cx + 6));
+            builder.AddAttribute(30, "y", F(cy - rr + 13));
+            builder.AddAttribute(31, "fill", "var(--text-3)");
+            builder.AddAttribute(32, "font-size", "10.5");
+            builder.AddContent(33, $"Depth {r}");
+            builder.CloseElement();
+        }
+
+        // All edges drawn across and within rings
+        foreach (var e in subEdges)
+        {
+            var s = pos[e.Source];
+            var t = pos[e.Target];
+            var midX = (s.X + t.X) / 2.0;
+            var midY = (s.Y + t.Y) / 2.0;
+            var pull = s.Ring == t.Ring ? 0.55 : 0.24;
+            var ctrlX = midX + (cx - midX) * pull;
+            var ctrlY = midY + (cy - midY) * pull;
+
+            var stroke = _monochrome ? "var(--text)" : EdgeColor(e.Kind);
+            builder.OpenElement(40, "path");
+            builder.AddAttribute(41, "d", $"M {F(s.X)} {F(s.Y)} Q {F(ctrlX)} {F(ctrlY)} {F(t.X)} {F(t.Y)}");
+            builder.AddAttribute(42, "fill", "none");
+            builder.AddAttribute(43, "stroke", stroke);
+            builder.AddAttribute(44, "stroke-width", "1.15");
+            builder.AddAttribute(45, "stroke-opacity", baseOpacity);
+            if (_monochrome)
+            {
+                if (e.Kind == "SendAs") builder.AddAttribute(46, "stroke-dasharray", "5 3");
+                else if (e.Kind == "SendOnBehalf") builder.AddAttribute(46, "stroke-dasharray", "1.5 3");
+            }
+            builder.CloseElement();
+        }
+
+        // Perimeter & inner ring nodes
+        foreach (var kv in levels)
+        {
+            var node = _nodes[kv.Key];
+            var p = pos[kv.Key];
+            var deg = p.Angle * 180.0 / Math.PI;
+            var flip = deg > 90 || deg < -90;
+            var localKey = node.Key;
+
+            builder.OpenElement(60, "g");
+            builder.AddAttribute(61, "class", "mm-node");
+            builder.AddAttribute(62, "onclick", EventCallback.Factory.Create(this, () => ClickNode(localKey)));
+
+            builder.OpenElement(63, "title");
+            builder.AddContent(64, $"{node.Label}\n{node.Subtitle}\nDepth {p.Ring} — Click to make center" + (node.MailboxGuid.HasValue ? " (click center to open mailbox)" : ""));
+            builder.CloseElement();
+
+            var nodeFill = _monochrome ? "var(--text)" : (node.IsDelegate ? "var(--neon-violet, var(--primary))" : "var(--neon-cyan, var(--primary-2))");
+
+            if (p.Ring == 0)
+            {
+                builder.OpenElement(65, "circle");
+                builder.AddAttribute(66, "cx", F(p.X));
+                builder.AddAttribute(67, "cy", F(p.Y));
+                builder.AddAttribute(68, "r", "15");
+                builder.AddAttribute(69, "fill", nodeFill);
+                builder.AddAttribute(70, "fill-opacity", "0.14");
+                builder.AddAttribute(71, "stroke", nodeFill);
+                builder.AddAttribute(72, "stroke-width", "2");
+                builder.CloseElement();
+
+                builder.OpenElement(73, "circle");
+                builder.AddAttribute(74, "cx", F(p.X));
+                builder.AddAttribute(75, "cy", F(p.Y));
+                builder.AddAttribute(76, "r", "6.5");
+                builder.AddAttribute(77, "fill", nodeFill);
+                builder.CloseElement();
+            }
+            else if (node.IsDelegate)
+            {
+                builder.OpenElement(78, "rect");
+                builder.AddAttribute(79, "x", F(p.X - 4.5));
+                builder.AddAttribute(80, "y", F(p.Y - 4.5));
+                builder.AddAttribute(81, "width", "9");
+                builder.AddAttribute(82, "height", "9");
+                builder.AddAttribute(83, "rx", "1.5");
+                builder.AddAttribute(84, "fill", nodeFill);
+                builder.AddAttribute(85, "stroke", "var(--surface)");
+                builder.AddAttribute(86, "stroke-width", "1.2");
+                builder.CloseElement();
+            }
+            else
+            {
+                builder.OpenElement(87, "circle");
+                builder.AddAttribute(88, "cx", F(p.X));
+                builder.AddAttribute(89, "cy", F(p.Y));
+                builder.AddAttribute(90, "r", "4.5");
+                builder.AddAttribute(91, "fill", nodeFill);
+                builder.AddAttribute(92, "stroke", "var(--surface)");
+                builder.AddAttribute(93, "stroke-width", "1.2");
+                builder.CloseElement();
+            }
+
+            if (p.Ring == 0)
+            {
+                builder.OpenElement(94, "text");
+                builder.AddAttribute(95, "x", F(p.X));
+                builder.AddAttribute(96, "y", F(p.Y + 29));
+                builder.AddAttribute(97, "text-anchor", "middle");
+                builder.AddAttribute(98, "fill", "var(--text)");
+                builder.AddAttribute(99, "font-size", "11.5");
+                builder.AddAttribute(100, "font-weight", "800");
+                builder.AddContent(101, Truncate(node.Label, 28));
+                builder.CloseElement();
+            }
+            else if (p.Ring == maxRing)
+            {
+                var lx = p.X + 10 * Math.Cos(p.Angle);
+                var ly = p.Y + 10 * Math.Sin(p.Angle);
+                var rot = flip ? deg + 180 : deg;
+                builder.OpenElement(102, "text");
+                builder.AddAttribute(103, "x", F(lx));
+                builder.AddAttribute(104, "y", F(ly));
+                builder.AddAttribute(105, "text-anchor", flip ? "end" : "start");
+                builder.AddAttribute(106, "dominant-baseline", "central");
+                builder.AddAttribute(107, "transform", $"rotate({F(rot)} {F(lx)} {F(ly)})");
+                builder.AddAttribute(108, "fill", node.IsDelegate ? "var(--text)" : "var(--text-2)");
+                builder.AddAttribute(109, "font-size", "10.5");
+                builder.AddAttribute(110, "font-weight", node.IsDelegate ? "700" : "400");
+                builder.AddContent(111, Truncate(node.Label, 24));
+                builder.CloseElement();
+            }
+            else
+            {
+                builder.OpenElement(112, "text");
+                builder.AddAttribute(113, "x", F(p.X + (flip ? -8 : 8)));
+                builder.AddAttribute(114, "y", F(p.Y + 3.5));
+                builder.AddAttribute(115, "text-anchor", flip ? "end" : "start");
+                builder.AddAttribute(116, "fill", "var(--text)");
+                builder.AddAttribute(117, "font-size", "10.5");
+                builder.AddAttribute(118, "font-weight", "600");
+                builder.AddContent(119, Truncate(node.Label, 20));
+                builder.CloseElement();
+            }
+
+            builder.CloseElement();
+        }
+
+        builder.CloseElement(); // svg
+        builder.CloseElement(); // stage
+        builder.CloseElement(); // viewport
+
+        var mbVisible = levels.Keys.Count(k => !_nodes[k].IsDelegate);
+        var usrVisible = levels.Keys.Count(k => _nodes[k].IsDelegate);
+
+        builder.OpenElement(130, "div");
+        builder.AddAttribute(131, "class", "mindmap-footer");
+        builder.OpenElement(132, "span");
+        builder.AddAttribute(133, "class", "muted");
+        builder.AddContent(134, "● Circle = Mailbox · ■ Square = Delegate · Solid = Full Access, Dashed = Send As, Dotted = Send on Behalf · Click any node to re-center.");
+        builder.CloseElement();
+        builder.OpenElement(135, "span");
+        builder.AddAttribute(136, "class", "mono muted");
+        builder.AddContent(137, $"{mbVisible} mailboxes · {usrVisible} delegates · {subEdges.Count} links · {maxRing} ring(s)");
+        builder.CloseElement();
+        builder.CloseElement();
+
+        builder.CloseElement();
+    };
+
+    private static string EdgeColor(string kind) => kind switch
+    {
+        "FullAccess" => "var(--neon-coral, var(--crit))",
+        "SendAs" => "var(--neon-emerald, var(--ok))",
+        "SendOnBehalf" => "var(--neon-amber, var(--warn))",
+        _ => "var(--neon-violet, var(--unl))"
+    };
+
+    private static string Truncate(string s, int max) => string.IsNullOrEmpty(s) || s.Length <= max ? s : s[..(max - 1)] + "…";
+    private static string F(double v) => v.ToString("F1", CultureInfo.InvariantCulture);
+}
