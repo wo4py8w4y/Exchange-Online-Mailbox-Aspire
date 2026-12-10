@@ -1,4 +1,5 @@
 @page "/permissions"
+@page "/access-map"
 @implements IDisposable
 @inject IMailboxDashboardClient Api
 @inject DashboardUiState UiState
@@ -8,70 +9,79 @@
 <section class="card">
     <div class="card-head">
         <div>
-            <h2>Mailbox permissions &amp; delegation access map</h2>
+            <h2>Mailbox permissions &amp; delegation mind map</h2>
             <p>Full Access, Send As, and Send on Behalf rights — search matches both mailboxes and delegate principals</p>
         </div>
         <div class="filter-row">
-            <button type="button" class="chip-btn @(_view == "map" ? "active" : "")" @onclick='() => _view = "map"'>Access Map</button>
+            <button type="button" class="chip-btn @(_view == "mindmap" ? "active" : "")" @onclick='() => _view = "mindmap"'>Mind Map</button>
+            <button type="button" class="chip-btn @(_view == "cards" ? "active" : "")" @onclick='() => _view = "cards"'>Connector List</button>
             <button type="button" class="chip-btn @(_view == "table" ? "active" : "")" @onclick='() => _view = "table"'>Delegation Table</button>
         </div>
     </div>
 
-    @if (_accessMap is not null)
-    {
-        <div class="grid grid-3" style="margin-bottom:16px;">
-            <div class="card" style="background:var(--surface-2);">
-                <div class="kpi-label">Delegate Principals</div>
-                <div class="kpi-value">@_accessMap.PrincipalCount</div>
-            </div>
-            <div class="card" style="background:var(--surface-2);">
-                <div class="kpi-label">Total Delegations</div>
-                <div class="kpi-value">@_accessMap.DelegationCount</div>
-            </div>
-            <div class="card" style="background:var(--surface-2);">
-                <div class="kpi-label">Mailboxes with Delegates</div>
-                <div class="kpi-value">@_accessMap.MailboxesWithDelegatesCount</div>
-            </div>
-        </div>
+    <div class="filter-row" style="margin-bottom:16px; padding:10px 14px; border-radius:12px; background:var(--surface-2); border:1px solid var(--border);">
+        <span class="muted" style="font-size:12px; font-weight:700; text-transform:uppercase; letter-spacing:0.06em;">Show permission types:</span>
+        <label class="perm-check"><input type="checkbox" @bind="_showFullAccess" /> <StatusBadge Value="FullAccess" /></label>
+        <label class="perm-check"><input type="checkbox" @bind="_showSendAs" /> <StatusBadge Value="SendAs" /></label>
+        <label class="perm-check"><input type="checkbox" @bind="_showSendOnBehalf" /> <StatusBadge Value="SendOnBehalf" /></label>
+        <label class="perm-check"><input type="checkbox" @bind="_showOther" /> <StatusBadge Value="ReadPermission" Label="Read / Other" /></label>
+    </div>
+
+    @{
+        var filtered = FilteredPermissions;
+        var principalCount = filtered.Select(p => p.DelegateUser).Distinct(StringComparer.OrdinalIgnoreCase).Count();
+        var mailboxCount = filtered.Select(p => p.ExchangeGuid).Distinct().Count();
     }
 
-    @if (_view == "map" && _accessMap is not null)
+    <div class="grid grid-3" style="margin-bottom:16px;">
+        <div class="card" style="background:var(--surface-2);">
+            <div class="kpi-label">Delegate Principals</div>
+            <div class="kpi-value">@principalCount</div>
+        </div>
+        <div class="card" style="background:var(--surface-2);">
+            <div class="kpi-label">Visible Delegations</div>
+            <div class="kpi-value">@filtered.Count</div>
+        </div>
+        <div class="card" style="background:var(--surface-2);">
+            <div class="kpi-label">Mailboxes with Delegates</div>
+            <div class="kpi-value">@mailboxCount</div>
+        </div>
+    </div>
+
+    @if (_view == "mindmap")
     {
+        <PermissionMindMap Permissions="filtered" />
+    }
+    else if (_view == "cards")
+    {
+        var grouped = filtered
+            .GroupBy(p => p.DelegateUser, StringComparer.OrdinalIgnoreCase)
+            .OrderByDescending(g => g.Select(x => x.ExchangeGuid).Distinct().Count())
+            .ThenBy(g => g.Key, StringComparer.OrdinalIgnoreCase)
+            .Take(40)
+            .ToList();
+
         <div class="grid grid-2">
-            @foreach (var principal in _accessMap.Principals.Take(40))
+            @foreach (var grp in grouped)
             {
                 <article class="card" style="background:var(--surface-2);">
                     <div class="card-head" style="margin-bottom:10px;">
                         <div>
-                            <strong class="mono">@principal.DelegateUser</strong>
-                            <p>@principal.MailboxCount mailbox(es)</p>
+                            <div class="eyebrow">User / delegate</div>
+                            <strong class="mono">@grp.Key</strong>
                         </div>
-                        <div class="filter-row">
-                            @if (principal.FullAccessCount > 0)
-                            {
-                                <StatusBadge Value="FullAccess" Label="@($"Full ({principal.FullAccessCount})")" />
-                            }
-                            @if (principal.SendAsCount > 0)
-                            {
-                                <StatusBadge Value="SendAs" Label="@($"SendAs ({principal.SendAsCount})")" />
-                            }
-                            @if (principal.SendOnBehalfCount > 0)
-                            {
-                                <StatusBadge Value="SendOnBehalf" Label="@($"Behalf ({principal.SendOnBehalfCount})")" />
-                            }
-                        </div>
+                        <span class="badge">@grp.Select(x => x.ExchangeGuid).Distinct().Count() mailbox(es)</span>
                     </div>
-                    <div style="display:grid; gap:6px;">
-                        @foreach (var link in principal.Mailboxes)
+                    <div class="access-edges">
+                        @foreach (var edge in grp.OrderBy(x => x.MailboxDisplayName, StringComparer.OrdinalIgnoreCase))
                         {
-                            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; font-size:12.5px; padding:6px 8px; border-radius:8px; background:var(--surface); border:1px solid var(--border);">
-                                <a href="mailbox/@link.ExchangeGuid">@link.DisplayName</a>
-                                <div class="filter-row">
-                                    @foreach (var kind in link.PermissionKinds)
-                                    {
-                                        <StatusBadge Value="@kind" />
-                                    }
-                                </div>
+                            <div class="access-edge">
+                                <span class="access-connector" aria-hidden="true"></span>
+                                <a class="access-mailbox-link" href="mailbox/@edge.ExchangeGuid">
+                                    <strong>@edge.MailboxDisplayName</strong>
+                                    <span class="muted mono">@edge.MailboxSmtpAddress</span>
+                                </a>
+                                <StatusBadge Value="@edge.PermissionKind" />
                             </div>
                         }
                     </div>
@@ -79,7 +89,7 @@
             }
         </div>
     }
-    else if (_permissions is not null)
+    else
     {
         <div class="table-wrap">
             <table>
@@ -93,7 +103,7 @@
                     </tr>
                 </thead>
                 <tbody>
-                    @foreach (var p in _permissions.Take(200))
+                    @foreach (var p in filtered.Take(200))
                     {
                         <tr>
                             <td class="mono">@p.DelegateUser</td>
@@ -113,9 +123,23 @@
 </section>
 
 @code {
-    private AccessMapResponse? _accessMap;
-    private IReadOnlyList<MailboxPermissionDto>? _permissions;
-    private string _view = "map";
+    private IReadOnlyList<MailboxPermissionDto> _permissions = [];
+    private string _view = "mindmap";
+
+    private bool _showFullAccess = true;
+    private bool _showSendAs = true;
+    private bool _showSendOnBehalf = true;
+    private bool _showOther = true;
+
+    private IReadOnlyList<MailboxPermissionDto> FilteredPermissions => _permissions
+        .Where(p => p.PermissionKind switch
+        {
+            "FullAccess" => _showFullAccess,
+            "SendAs" => _showSendAs,
+            "SendOnBehalf" => _showSendOnBehalf,
+            _ => _showOther
+        })
+        .ToList();
 
     protected override async Task OnInitializedAsync()
     {
@@ -127,11 +151,7 @@
 
     private async Task LoadAsync()
     {
-        var mapTask = Api.GetAccessMapAsync(UiState.ActiveScopeId, UiState.SearchQuery);
-        var permTask = Api.GetPermissionsAsync(UiState.ActiveScopeId, UiState.SearchQuery);
-        await Task.WhenAll(mapTask, permTask);
-        _accessMap = mapTask.Result;
-        _permissions = permTask.Result;
+        _permissions = await Api.GetPermissionsAsync(UiState.ActiveScopeId, UiState.SearchQuery);
     }
 
     public void Dispose() => UiState.OnFilterChanged -= HandleChange;

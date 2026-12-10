@@ -160,6 +160,13 @@ else
                 <h2>Mailbox delegates (@_detail.Permissions.Count)</h2>
                 <p>Full Access, Send As, and Send on Behalf permissions</p>
             </div>
+            @if (_detail.Permissions.Count > 0 && !s.UnavailableFields.Contains("Permissions"))
+            {
+                <div class="filter-row">
+                    <button type="button" class="chip-btn @(_delegateView == "mindmap" ? "active" : "")" @onclick='() => _delegateView = "mindmap"'>Mind Map</button>
+                    <button type="button" class="chip-btn @(_delegateView == "table" ? "active" : "")" @onclick='() => _delegateView = "table"'>Table</button>
+                </div>
+            }
         </div>
         @if (s.UnavailableFields.Contains("Permissions"))
         {
@@ -168,6 +175,14 @@ else
         else if (_detail.Permissions.Count == 0)
         {
             <p class="muted">No explicit non-inherited delegates recorded.</p>
+        }
+        else if (_delegateView == "mindmap")
+        {
+            <PermissionMindMap Permissions="_detail.Permissions"
+                               LockedToSingleMailbox="true"
+                               InitialMailboxGuid="s.ExchangeGuid"
+                               InitialMailboxName="@s.DisplayName"
+                               InitialMailboxSmtp="@s.PrimarySmtpAddress" />
         }
         else
         {
@@ -205,6 +220,7 @@ else
 
     private MailboxDetailDto? _detail;
     private bool _loading = true;
+    private string _delegateView = "mindmap";
 
     protected override async Task OnParametersSetAsync()
     {
