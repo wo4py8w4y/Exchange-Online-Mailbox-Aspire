@@ -150,7 +150,7 @@ else
             @if (count > 2)
             {
                 var mid = count / 2;
-                <text x="@F(XAt(mid))" y="@F(height - 7)" text-anchor="middle" fill="var(--text-3)" font-size="10.5">@Points[mid].Date.ToString("MMM dd")</text>
+                <g><text x="@F(XAt(mid))" y="@F(height - 7)" text-anchor="middle" fill="var(--text-3)" font-size="10.5">@Points[mid].Date.ToString("MMM dd")</text></g>
             }
             <text x="@F(fxStart)" y="@F(height - 7)" text-anchor="middle" fill="var(--text-2)" font-size="10.5" font-weight="600">@Points[^1].Date.ToString("MMM dd")</text>
             <text x="@F(fxEnd)" y="@F(height - 7)" text-anchor="end" fill="var(--neon-cyan, var(--primary-2))" font-size="10.5">+14d</text>
