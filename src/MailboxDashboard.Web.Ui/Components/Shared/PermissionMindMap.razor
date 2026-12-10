@@ -1,49 +1,50 @@
 @using System.Globalization
 @inject NavigationManager Nav
+@inject IJSRuntime JS
 
 <div class="mindmap-shell">
     <div class="mindmap-toolbar">
         <div class="filter-row">
             @if (!LockedToSingleMailbox)
             {
-                <button type="button" class="chip-btn @(_mode == "focus" ? "active" : "")" @onclick='() => _mode = "focus"'>
-                    Radial Mind Map
-                </button>
-                <button type="button" class="chip-btn @(_mode == "network" ? "active" : "")" @onclick='() => _mode = "network"'>
-                    Multi-Hub Map
-                </button>
+                <select class="select" style="height:32px; font-size:12px;" value="@_focusType" @onchange="OnFocusTypeChanged" aria-label="Center perspective">
+                    <option value="principal">User → Mailboxes → Other Users</option>
+                    <option value="mailbox">Mailbox → Users → Other Mailboxes</option>
+                </select>
 
-                @if (_mode == "focus")
+                @if (_focusType == "principal" && _principals.Count > 0)
                 {
-                    <select class="select" style="height:32px; font-size:12px;" value="@_focusType" @onchange="OnFocusTypeChanged">
-                        <option value="principal">Center on Delegate Principal</option>
-                        <option value="mailbox">Center on Mailbox</option>
+                    <select class="select" style="height:32px; font-size:12px; max-width:250px;" value="@_selectedPrincipal" @onchange="OnPrincipalSelected" aria-label="Select delegate principal">
+                        @foreach (var p in _principals.Take(120))
+                        {
+                            <option value="@p.DelegateUser">@p.DelegateUser (@p.MailboxCount)</option>
+                        }
                     </select>
-
-                    @if (_focusType == "principal" && _principals.Count > 0)
-                    {
-                        <select class="select" style="height:32px; font-size:12px; max-width:260px;" value="@_selectedPrincipal" @onchange="OnPrincipalSelected">
-                            @foreach (var p in _principals.Take(100))
-                            {
-                                <option value="@p.DelegateUser">@p.DelegateUser (@p.MailboxCount)</option>
-                            }
-                        </select>
-                    }
-                    else if (_focusType == "mailbox" && _mailboxes.Count > 0)
-                    {
-                        <select class="select" style="height:32px; font-size:12px; max-width:260px;" value="@_selectedMailboxGuid" @onchange="OnMailboxSelected">
-                            @foreach (var m in _mailboxes.Take(100))
-                            {
-                                <option value="@m.ExchangeGuid">@m.DisplayName (@m.DelegateCount)</option>
-                            }
-                        </select>
-                    }
                 }
+                else if (_focusType == "mailbox" && _mailboxes.Count > 0)
+                {
+                    <select class="select" style="height:32px; font-size:12px; max-width:250px;" value="@_selectedMailboxGuid" @onchange="OnMailboxSelected" aria-label="Select mailbox">
+                        @foreach (var m in _mailboxes.Take(120))
+                        {
+                            <option value="@m.ExchangeGuid">@m.DisplayName (@m.DelegateCount)</option>
+                        }
+                    </select>
+                }
+
+                <button type="button" class="btn btn-sm" @onclick="ExpandAll">Expand All</button>
+                <button type="button" class="btn btn-sm" @onclick="CollapseAll">Collapse</button>
             }
             else
             {
-                <span class="badge badge-info">Radial Delegation Mind Map</span>
+                <span class="badge badge-info">Expandable Delegation Mind Map</span>
             }
+
+            <input type="search"
+                   class="input"
+                   style="height:32px; width:190px; font-size:12px; border-radius:999px;"
+                   placeholder="Highlight node..."
+                   @bind="_highlightQuery"
+                   @bind:event="oninput" />
         </div>
 
         <div class="filter-row">
@@ -53,26 +54,24 @@
                 <i style="background:var(--warn)"></i> Send on Behalf
                 <i style="background:var(--unl)"></i> Read / Other
             </span>
-            <button type="button" class="btn btn-sm" @onclick="ZoomOut" title="Zoom out">-</button>
-            <span class="mono muted" style="min-width:42px; text-align:center;">@($"{_zoom * 100:F0}%")</span>
-            <button type="button" class="btn btn-sm" @onclick="ZoomIn" title="Zoom in">+</button>
-            <button type="button" class="btn btn-sm" @onclick="ResetZoom" title="Reset zoom">Fit</button>
+            <button type="button" class="btn btn-sm" @onclick="ZoomOutAsync" title="Zoom out">-</button>
+            <span id="@($"{_viewportId}-zoom")" class="mono muted" style="min-width:42px; text-align:center;">100%</span>
+            <button type="button" class="btn btn-sm" @onclick="ZoomInAsync" title="Zoom in">+</button>
+            <button type="button" class="btn btn-sm" @onclick="ResetZoomAsync" title="Reset pan and zoom">Fit</button>
+            <button type="button" class="btn btn-sm" @onclick="ExportSvgAsync" title="Download standalone SVG">SVG</button>
+            <button type="button" class="btn btn-sm btn-primary" @onclick="ExportPngAsync" title="Download high-DPI PNG">PNG</button>
         </div>
     </div>
 
-    @if (FilteredPermissions.Count == 0)
+    @if (Permissions.Count == 0)
     {
         <div class="mindmap-empty">
             <p class="muted">No delegation links match the active scope, search, or permission type filters.</p>
         </div>
     }
-    else if (_mode == "focus" || LockedToSingleMailbox)
-    {
-        @RenderRadialMindMap()
-    }
     else
     {
-        @RenderMultiHubMindMap()
+        @RenderExpandableMindMap()
     }
 </div>
 
@@ -85,42 +84,72 @@
 
     private sealed record PrincipalSummary(string DelegateUser, int MailboxCount);
     private sealed record MailboxSummaryItem(Guid ExchangeGuid, string DisplayName, string Smtp, int DelegateCount);
-    private sealed record BranchNode(string Id, string Title, string Subtitle, string Kind, Guid? MailboxGuid, string? PrincipalKey);
 
-    private string _mode = "focus";
+    private sealed record Tier2Node(
+        string Key,
+        string Title,
+        string Subtitle,
+        string Kind,
+        Guid? MailboxGuid,
+        string? PrincipalKey);
+
+    private sealed record Tier1Node(
+        string Key,
+        string Title,
+        string Subtitle,
+        string Kind,
+        Guid? MailboxGuid,
+        string? PrincipalKey,
+        List<Tier2Node> Children);
+
+    private sealed record SelectedNodeInfo(
+        string Eyebrow,
+        string Title,
+        string Subtitle,
+        string PermissionKind,
+        Guid? MailboxGuid,
+        string? PrincipalKey,
+        int NestedCount);
+
+    private readonly string _viewportId = $"mm-vp-{Guid.NewGuid():N}";
+    private readonly string _svgId = $"mm-svg-{Guid.NewGuid():N}";
+
     private string _focusType = "principal";
     private string _selectedPrincipal = string.Empty;
     private string _selectedMailboxGuid = string.Empty;
-    private double _zoom = 1.0;
+    private string _highlightQuery = string.Empty;
+    private readonly HashSet<string> _expandedKeys = new(StringComparer.OrdinalIgnoreCase);
+    private SelectedNodeInfo? _selectedNode;
 
     private List<PrincipalSummary> _principals = [];
     private List<MailboxSummaryItem> _mailboxes = [];
-
-    private IReadOnlyList<MailboxPermissionDto> FilteredPermissions => Permissions;
 
     protected override void OnParametersSet()
     {
         if (LockedToSingleMailbox)
         {
-            _mode = "focus";
             _focusType = "mailbox";
             if (InitialMailboxGuid.HasValue)
                 _selectedMailboxGuid = InitialMailboxGuid.Value.ToString("D");
         }
 
-        _principals = FilteredPermissions
+        _principals = Permissions
             .GroupBy(p => p.DelegateUser, StringComparer.OrdinalIgnoreCase)
             .Select(g => new PrincipalSummary(g.Key, g.Select(x => x.ExchangeGuid).Distinct().Count()))
             .OrderByDescending(x => x.MailboxCount)
             .ThenBy(x => x.DelegateUser, StringComparer.OrdinalIgnoreCase)
             .ToList();
 
-        _mailboxes = FilteredPermissions
+        _mailboxes = Permissions
             .GroupBy(p => p.ExchangeGuid)
             .Select(g =>
             {
                 var first = g.First();
-                return new MailboxSummaryItem(g.Key, first.MailboxDisplayName, first.MailboxSmtpAddress, g.Select(x => x.DelegateUser).Distinct(StringComparer.OrdinalIgnoreCase).Count());
+                return new MailboxSummaryItem(
+                    g.Key,
+                    first.MailboxDisplayName,
+                    first.MailboxSmtpAddress,
+                    g.Select(x => x.DelegateUser).Distinct(StringComparer.OrdinalIgnoreCase).Count());
             })
             .OrderByDescending(x => x.DelegateCount)
             .ThenBy(x => x.DisplayName, StringComparer.OrdinalIgnoreCase)
@@ -136,181 +165,329 @@
         }
     }
 
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (Permissions.Count > 0)
+        {
+            try
+            {
+                await JS.InvokeVoidAsync("mailboxDashboard.initMindMap", _viewportId);
+            }
+            catch
+            {
+                // Prerender safe
+            }
+        }
+    }
+
     private void OnFocusTypeChanged(ChangeEventArgs e)
-        => _focusType = e.Value?.ToString() ?? "principal";
+    {
+        _focusType = e.Value?.ToString() ?? "principal";
+        _expandedKeys.Clear();
+        _selectedNode = null;
+    }
 
     private void OnPrincipalSelected(ChangeEventArgs e)
-        => _selectedPrincipal = e.Value?.ToString() ?? string.Empty;
+    {
+        _selectedPrincipal = e.Value?.ToString() ?? string.Empty;
+        _expandedKeys.Clear();
+        _selectedNode = null;
+    }
 
     private void OnMailboxSelected(ChangeEventArgs e)
-        => _selectedMailboxGuid = e.Value?.ToString() ?? string.Empty;
-
-    private void FocusPrincipal(string delegateUser)
     {
-        if (LockedToSingleMailbox) return;
-        _mode = "focus";
-        _focusType = "principal";
-        _selectedPrincipal = delegateUser;
+        _selectedMailboxGuid = e.Value?.ToString() ?? string.Empty;
+        _expandedKeys.Clear();
+        _selectedNode = null;
     }
 
-    private void FocusMailbox(Guid exchangeGuid)
+    private void ToggleExpand(Tier1Node node)
     {
-        if (LockedToSingleMailbox)
+        _selectedNode = new SelectedNodeInfo(
+            node.MailboxGuid.HasValue ? "MAILBOX" : "DELEGATE PRINCIPAL",
+            node.Title,
+            node.Subtitle,
+            node.Kind,
+            node.MailboxGuid,
+            node.PrincipalKey,
+            node.Children.Count);
+
+        if (node.Children.Count == 0) return;
+
+        if (!_expandedKeys.Remove(node.Key))
+            _expandedKeys.Add(node.Key);
+    }
+
+    private void SelectTier2(Tier2Node child)
+    {
+        _selectedNode = new SelectedNodeInfo(
+            child.MailboxGuid.HasValue ? "SHARED MAILBOX" : "CO-DELEGATE PRINCIPAL",
+            child.Title,
+            child.Subtitle,
+            child.Kind,
+            child.MailboxGuid,
+            child.PrincipalKey,
+            0);
+    }
+
+    private void RecenterOnSelected()
+    {
+        if (_selectedNode is null || LockedToSingleMailbox) return;
+        if (_selectedNode.MailboxGuid.HasValue)
         {
-            Nav.NavigateTo($"mailbox/{exchangeGuid:D}");
-            return;
+            _focusType = "mailbox";
+            _selectedMailboxGuid = _selectedNode.MailboxGuid.Value.ToString("D");
         }
-        _mode = "focus";
-        _focusType = "mailbox";
-        _selectedMailboxGuid = exchangeGuid.ToString("D");
+        else if (!string.IsNullOrEmpty(_selectedNode.PrincipalKey))
+        {
+            _focusType = "principal";
+            _selectedPrincipal = _selectedNode.PrincipalKey;
+        }
+        _expandedKeys.Clear();
+        _selectedNode = null;
     }
 
-    private void OpenMailbox(Guid exchangeGuid) => Nav.NavigateTo($"mailbox/{exchangeGuid:D}");
-
-    private void ZoomIn() => _zoom = Math.Min(1.6, Math.Round(_zoom + 0.15, 2));
-    private void ZoomOut() => _zoom = Math.Max(0.65, Math.Round(_zoom - 0.15, 2));
-    private void ResetZoom() => _zoom = 1.0;
-
-    private RenderFragment RenderRadialMindMap() => builder =>
+    private void ExpandAll()
     {
-        string centerTitle;
-        string centerSubtitle;
-        string centerEyebrow;
-        Guid? centerMailboxGuid = null;
-        List<BranchNode> leaves;
+        var (_, _, _, tier1) = BuildTreeData();
+        foreach (var n in tier1.Where(x => x.Children.Count > 0).Take(12))
+            _expandedKeys.Add(n.Key);
+    }
 
+    private void CollapseAll() => _expandedKeys.Clear();
+
+    private Task ZoomInAsync() => JS.InvokeVoidAsync("mailboxDashboard.zoomMindMap", _viewportId, 1.18).AsTask();
+    private Task ZoomOutAsync() => JS.InvokeVoidAsync("mailboxDashboard.zoomMindMap", _viewportId, 0.85).AsTask();
+    private Task ResetZoomAsync() => JS.InvokeVoidAsync("mailboxDashboard.resetMindMap", _viewportId).AsTask();
+
+    private Task ExportSvgAsync()
+    {
+        var slug = _focusType == "mailbox" ? "mailbox" : "principal";
+        return JS.InvokeVoidAsync("mailboxDashboard.exportMindMapSvg", _svgId, $"permission-mindmap-{slug}.svg").AsTask();
+    }
+
+    private Task ExportPngAsync()
+    {
+        var slug = _focusType == "mailbox" ? "mailbox" : "principal";
+        return JS.InvokeVoidAsync("mailboxDashboard.exportMindMapPng", _svgId, $"permission-mindmap-{slug}.png").AsTask();
+    }
+
+    private (string Eyebrow, string Title, string Subtitle, List<Tier1Node> Branches) BuildTreeData()
+    {
         if (_focusType == "mailbox" || LockedToSingleMailbox)
         {
             Guid.TryParse(_selectedMailboxGuid, out var targetGuid);
-            var edges = FilteredPermissions.Where(p => p.ExchangeGuid == targetGuid).ToList();
+            var edges = Permissions.Where(p => p.ExchangeGuid == targetGuid).ToList();
             var first = edges.FirstOrDefault();
 
-            centerEyebrow = "MAILBOX";
-            centerTitle = first?.MailboxDisplayName ?? InitialMailboxName ?? "Selected Mailbox";
-            centerSubtitle = first?.MailboxSmtpAddress ?? InitialMailboxSmtp ?? targetGuid.ToString("D");
-            centerMailboxGuid = targetGuid != Guid.Empty ? targetGuid : InitialMailboxGuid;
+            var title = first?.MailboxDisplayName ?? InitialMailboxName ?? "Selected Mailbox";
+            var sub = first?.MailboxSmtpAddress ?? InitialMailboxSmtp ?? targetGuid.ToString("D");
 
-            leaves = edges
+            var branches = edges
                 .GroupBy(e => (e.DelegateUser, e.PermissionKind))
                 .Select(g =>
                 {
                     var e = g.First();
-                    return new BranchNode(
-                        $"{e.DelegateUser}:{e.PermissionKind}",
+                    // Tier 2: OTHER mailboxes this delegate also has access to
+                    var otherMailboxes = LockedToSingleMailbox
+                        ? []
+                        : Permissions
+                            .Where(p => p.DelegateUser.Equals(e.DelegateUser, StringComparison.OrdinalIgnoreCase) && p.ExchangeGuid != targetGuid)
+                            .GroupBy(p => (p.ExchangeGuid, p.PermissionKind))
+                            .Select(og =>
+                            {
+                                var oe = og.First();
+                                return new Tier2Node(
+                                    $"{e.DelegateUser}->{oe.ExchangeGuid:N}:{oe.PermissionKind}",
+                                    oe.MailboxDisplayName,
+                                    oe.MailboxSmtpAddress,
+                                    oe.PermissionKind,
+                                    oe.ExchangeGuid,
+                                    null);
+                            })
+                            .OrderBy(x => x.Title, StringComparer.OrdinalIgnoreCase)
+                            .Take(8)
+                            .ToList();
+
+                    return new Tier1Node(
+                        $"p:{e.DelegateUser}:{e.PermissionKind}",
                         e.DelegateUser,
                         string.Join(", ", e.AccessRights),
                         e.PermissionKind,
                         null,
-                        e.DelegateUser);
+                        e.DelegateUser,
+                        otherMailboxes);
                 })
-                .OrderBy(l => l.Kind)
-                .ThenBy(l => l.Title, StringComparer.OrdinalIgnoreCase)
+                .OrderBy(x => x.Kind)
+                .ThenBy(x => x.Title, StringComparer.OrdinalIgnoreCase)
                 .ToList();
+
+            return ("MAILBOX", title, sub, branches);
         }
         else
         {
-            var edges = FilteredPermissions
+            var edges = Permissions
                 .Where(p => p.DelegateUser.Equals(_selectedPrincipal, StringComparison.OrdinalIgnoreCase))
                 .ToList();
 
-            centerEyebrow = "DELEGATE PRINCIPAL";
-            centerTitle = _selectedPrincipal;
-            centerSubtitle = $"{edges.Select(e => e.ExchangeGuid).Distinct().Count()} delegated mailbox(es)";
+            var sub = $"{edges.Select(e => e.ExchangeGuid).Distinct().Count()} delegated mailbox(es)";
 
-            leaves = edges
+            var branches = edges
                 .GroupBy(e => (e.ExchangeGuid, e.PermissionKind))
                 .Select(g =>
                 {
                     var e = g.First();
-                    return new BranchNode(
-                        $"{e.ExchangeGuid:N}:{e.PermissionKind}",
+                    // Tier 2: OTHER users who also have delegated access to this same mailbox
+                    var otherUsers = Permissions
+                        .Where(p => p.ExchangeGuid == e.ExchangeGuid && !p.DelegateUser.Equals(_selectedPrincipal, StringComparison.OrdinalIgnoreCase))
+                        .GroupBy(p => (p.DelegateUser, p.PermissionKind))
+                        .Select(og =>
+                        {
+                            var oe = og.First();
+                            return new Tier2Node(
+                                $"{e.ExchangeGuid:N}->{oe.DelegateUser}:{oe.PermissionKind}",
+                                oe.DelegateUser,
+                                string.Join(", ", oe.AccessRights),
+                                oe.PermissionKind,
+                                null,
+                                oe.DelegateUser);
+                        })
+                        .OrderBy(x => x.Title, StringComparer.OrdinalIgnoreCase)
+                        .Take(8)
+                        .ToList();
+
+                    return new Tier1Node(
+                        $"m:{e.ExchangeGuid:N}:{e.PermissionKind}",
                         e.MailboxDisplayName,
                         e.MailboxSmtpAddress,
                         e.PermissionKind,
                         e.ExchangeGuid,
-                        null);
+                        null,
+                        otherUsers);
                 })
-                .OrderBy(l => l.Kind)
-                .ThenBy(l => l.Title, StringComparer.OrdinalIgnoreCase)
+                .OrderBy(x => x.Kind)
+                .ThenBy(x => x.Title, StringComparer.OrdinalIgnoreCase)
                 .ToList();
-        }
 
-        // Split branches symmetrically left & right for a true mind-map layout
-        var leftLeaves = new List<BranchNode>();
-        var rightLeaves = new List<BranchNode>();
-        for (var i = 0; i < leaves.Count; i++)
+            return ("DELEGATE PRINCIPAL", _selectedPrincipal, sub, branches);
+        }
+    }
+
+    private RenderFragment RenderExpandableMindMap() => builder =>
+    {
+        var (centerEyebrow, centerTitle, centerSubtitle, branches) = BuildTreeData();
+
+        var leftBranches = new List<Tier1Node>();
+        var rightBranches = new List<Tier1Node>();
+        for (var i = 0; i < branches.Count; i++)
         {
-            if (i % 2 == 0) rightLeaves.Add(leaves[i]);
-            else leftLeaves.Add(leaves[i]);
+            if (i % 2 == 0) rightBranches.Add(branches[i]);
+            else leftBranches.Add(branches[i]);
         }
 
-        var maxSide = Math.Max(1, Math.Max(leftLeaves.Count, rightLeaves.Count));
-        const double width = 1080.0;
-        const double nodeW = 248.0;
-        const double nodeH = 56.0;
+        const double t1W = 240.0;
+        const double t1H = 58.0;
+        const double t2W = 212.0;
+        const double t2H = 42.0;
+        const double t2Gap = 52.0;
+        const double t1Gap = 76.0;
         const double centerW = 250.0;
         const double centerH = 82.0;
-        const double rowGap = 76.0;
-        var height = Math.Max(340.0, maxSide * rowGap + 70.0);
 
-        var cx = width / 2.0;
-        var cy = height / 2.0;
-        var leftX = 36.0;
-        var rightX = width - nodeW - 36.0;
+        bool hasExpandedLeft = leftBranches.Any(b => _expandedKeys.Contains(b.Key) && b.Children.Count > 0);
+        bool hasExpandedRight = rightBranches.Any(b => _expandedKeys.Contains(b.Key) && b.Children.Count > 0);
 
-        var zoomWidthPct = (_zoom * 100.0).ToString("F0", CultureInfo.InvariantCulture);
+        double leftMargin = hasExpandedLeft ? (t2W + 100.0) : 40.0;
+        double rightMargin = hasExpandedRight ? (t2W + 100.0) : 40.0;
+        const double armSpan = 145.0;
+
+        double leftT1X = leftMargin;
+        double cx = leftT1X + t1W + armSpan + centerW / 2.0;
+        double rightT1X = cx + centerW / 2.0 + armSpan;
+        double width = rightT1X + t1W + rightMargin;
+
+        double SideHeight(List<Tier1Node> side)
+        {
+            if (side.Count == 0) return t1Gap;
+            double total = 0;
+            foreach (var b in side)
+            {
+                bool exp = _expandedKeys.Contains(b.Key) && b.Children.Count > 0;
+                double blockH = exp ? Math.Max(t1Gap, b.Children.Count * t2Gap + 18.0) : t1Gap;
+                total += blockH;
+            }
+            return total;
+        }
+
+        double leftH = SideHeight(leftBranches);
+        double rightH = SideHeight(rightBranches);
+        double height = Math.Max(420.0, Math.Max(leftH, rightH) + 80.0);
+        double cy = height / 2.0;
+
+        var hasQuery = !string.IsNullOrWhiteSpace(_highlightQuery);
+        var q = _highlightQuery.Trim();
+
+        bool Matches(string title, string sub, string kind) =>
+            !hasQuery ||
+            title.Contains(q, StringComparison.OrdinalIgnoreCase) ||
+            sub.Contains(q, StringComparison.OrdinalIgnoreCase) ||
+            kind.Contains(q, StringComparison.OrdinalIgnoreCase);
 
         builder.OpenElement(0, "div");
         builder.AddAttribute(1, "class", "mindmap-canvas");
 
-        builder.OpenElement(2, "svg");
-        builder.AddAttribute(3, "viewBox", $"0 0 {F(width)} {F(height)}");
-        builder.AddAttribute(4, "style", $"width:{zoomWidthPct}%; min-width:760px; height:auto; display:block; margin:0 auto;");
-        builder.AddAttribute(5, "role", "img");
-        builder.AddAttribute(6, "aria-label", $"Permission mind map for {centerTitle}");
+        builder.OpenElement(2, "div");
+        builder.AddAttribute(3, "id", _viewportId);
+        builder.AddAttribute(4, "class", "mindmap-viewport");
 
-        // Subtle radial dot backdrop
-        builder.OpenElement(7, "defs");
-        builder.OpenElement(8, "pattern");
-        builder.AddAttribute(9, "id", "mmDots");
-        builder.AddAttribute(10, "width", "24");
-        builder.AddAttribute(11, "height", "24");
-        builder.AddAttribute(12, "patternUnits", "userSpaceOnUse");
-        builder.OpenElement(13, "circle");
-        builder.AddAttribute(14, "cx", "2");
-        builder.AddAttribute(15, "cy", "2");
-        builder.AddAttribute(16, "r", "1");
-        builder.AddAttribute(17, "fill", "var(--grid)");
+        builder.OpenElement(5, "div");
+        builder.AddAttribute(6, "class", "mindmap-stage");
+
+        builder.OpenElement(7, "svg");
+        builder.AddAttribute(8, "id", _svgId);
+        builder.AddAttribute(9, "viewBox", $"0 0 {F(width)} {F(height)}");
+        builder.AddAttribute(10, "style", $"width:100%; max-width:{F(width)}px; max-height:100%; height:auto; display:block;");
+        builder.AddAttribute(11, "role", "img");
+        builder.AddAttribute(12, "aria-label", $"Expandable permission mind map for {centerTitle}");
+
+        // Subtle dot grid pattern
+        builder.OpenElement(13, "defs");
+        builder.OpenElement(14, "pattern");
+        builder.AddAttribute(15, "id", $"dots-{_svgId}");
+        builder.AddAttribute(16, "width", "24");
+        builder.AddAttribute(17, "height", "24");
+        builder.AddAttribute(18, "patternUnits", "userSpaceOnUse");
+        builder.OpenElement(19, "circle");
+        builder.AddAttribute(20, "cx", "2");
+        builder.AddAttribute(21, "cy", "2");
+        builder.AddAttribute(22, "r", "1");
+        builder.AddAttribute(23, "fill", "var(--grid)");
         builder.CloseElement();
         builder.CloseElement();
         builder.CloseElement();
 
-        builder.OpenElement(18, "rect");
-        builder.AddAttribute(19, "width", F(width));
-        builder.AddAttribute(20, "height", F(height));
-        builder.AddAttribute(21, "fill", "url(#mmDots)");
-        builder.AddAttribute(22, "rx", "12");
+        builder.OpenElement(24, "rect");
+        builder.AddAttribute(25, "width", F(width));
+        builder.AddAttribute(26, "height", F(height));
+        builder.AddAttribute(27, "fill", $"url(#dots-{_svgId})");
+        builder.AddAttribute(28, "rx", "12");
         builder.CloseElement();
 
-        // Draw right-side branches + nodes
-        DrawSideBranches(builder, rightLeaves, isRight: true, cx, cy, centerW, rightX, nodeW, nodeH, rowGap, height);
+        // Draw right & left expandable trees
+        DrawExpandableSide(builder, rightBranches, isRight: true, cx, cy, centerW, rightT1X, t1W, t1H, t1Gap, t2W, t2H, t2Gap, height, rightH, hasQuery, Matches);
+        DrawExpandableSide(builder, leftBranches, isRight: false, cx, cy, centerW, leftT1X, t1W, t1H, t1Gap, t2W, t2H, t2Gap, height, leftH, hasQuery, Matches);
 
-        // Draw left-side branches + nodes
-        DrawSideBranches(builder, leftLeaves, isRight: false, cx, cy, centerW, leftX, nodeW, nodeH, rowGap, height);
-
-        // Central focal hub node
+        // Central hub node
         var hubX = cx - centerW / 2.0;
         var hubY = cy - centerH / 2.0;
-
         builder.OpenElement(40, "g");
         builder.AddAttribute(41, "class", "mm-hub");
 
-        // Halo ring
         builder.OpenElement(42, "rect");
-        builder.AddAttribute(43, "x", F(hubX - 5));
-        builder.AddAttribute(44, "y", F(hubY - 5));
-        builder.AddAttribute(45, "width", F(centerW + 10));
-        builder.AddAttribute(46, "height", F(centerH + 10));
+        builder.AddAttribute(43, "x", F(hubX - 6));
+        builder.AddAttribute(44, "y", F(hubY - 6));
+        builder.AddAttribute(45, "width", F(centerW + 12));
+        builder.AddAttribute(46, "height", F(centerH + 12));
         builder.AddAttribute(47, "rx", "20");
         builder.AddAttribute(48, "fill", "var(--primary-soft)");
         builder.AddAttribute(49, "stroke", "var(--primary)");
@@ -318,7 +495,6 @@
         builder.AddAttribute(51, "stroke-width", "1.5");
         builder.CloseElement();
 
-        // Main hub box
         builder.OpenElement(52, "rect");
         builder.AddAttribute(53, "x", F(hubX));
         builder.AddAttribute(54, "y", F(hubY));
@@ -362,382 +538,311 @@
 
         builder.CloseElement(); // hub g
         builder.CloseElement(); // svg
+        builder.CloseElement(); // stage
+        builder.CloseElement(); // viewport
 
-        // Footer hint + direct mailbox action
-        builder.OpenElement(90, "div");
-        builder.AddAttribute(91, "class", "mindmap-footer");
-        builder.OpenElement(92, "span");
-        builder.AddAttribute(93, "class", "muted");
-        builder.AddContent(94, LockedToSingleMailbox
-            ? $"Showing {leaves.Count} delegated access branch(es) for {centerTitle}."
-            : $"Showing {leaves.Count} branch(es) for {centerTitle}. Click any connected node to pivot the mind map onto it.");
-        builder.CloseElement();
-
-        if (centerMailboxGuid.HasValue && !LockedToSingleMailbox)
+        // Contextual selected node inspector
+        if (_selectedNode is not null)
         {
-            var g = centerMailboxGuid.Value;
-            builder.OpenElement(95, "button");
-            builder.AddAttribute(96, "type", "button");
-            builder.AddAttribute(97, "class", "btn btn-sm btn-primary");
-            builder.AddAttribute(98, "onclick", EventCallback.Factory.Create(this, () => OpenMailbox(g)));
-            builder.AddContent(99, "Open Mailbox Details →");
+            var sel = _selectedNode;
+            builder.OpenElement(90, "div");
+            builder.AddAttribute(91, "class", "mindmap-inspector");
+
+            builder.OpenElement(92, "div");
+            builder.OpenElement(93, "span");
+            builder.AddAttribute(94, "class", "eyebrow");
+            builder.AddContent(95, sel.Eyebrow);
+            builder.CloseElement();
+            builder.OpenElement(96, "div");
+            builder.OpenElement(97, "strong");
+            builder.AddContent(98, sel.Title);
+            builder.CloseElement();
+            builder.OpenElement(99, "span");
+            builder.AddAttribute(100, "class", "muted mono");
+            builder.AddAttribute(101, "style", "margin-left:8px;");
+            builder.AddContent(102, sel.Subtitle);
+            builder.CloseElement();
+            builder.CloseElement();
+            builder.CloseElement();
+
+            builder.OpenElement(103, "div");
+            builder.AddAttribute(104, "class", "filter-row");
+
+            if (!LockedToSingleMailbox)
+            {
+                builder.OpenElement(105, "button");
+                builder.AddAttribute(106, "type", "button");
+                builder.AddAttribute(107, "class", "btn btn-sm");
+                builder.AddAttribute(108, "onclick", EventCallback.Factory.Create(this, RecenterOnSelected));
+                builder.AddContent(109, "Re-center Mind Map Here");
+                builder.CloseElement();
+            }
+
+            if (sel.MailboxGuid.HasValue)
+            {
+                var mg = sel.MailboxGuid.Value;
+                builder.OpenElement(110, "button");
+                builder.AddAttribute(111, "type", "button");
+                builder.AddAttribute(112, "class", "btn btn-sm btn-primary");
+                builder.AddAttribute(113, "onclick", EventCallback.Factory.Create(this, () => Nav.NavigateTo($"mailbox/{mg:D}")));
+                builder.AddContent(114, "Open Mailbox Details →");
+                builder.CloseElement();
+            }
+
+            builder.CloseElement();
             builder.CloseElement();
         }
+
+        // Footer hint
+        builder.OpenElement(120, "div");
+        builder.AddAttribute(121, "class", "mindmap-footer");
+        builder.OpenElement(122, "span");
+        builder.AddAttribute(123, "class", "muted");
+        builder.AddContent(124, "Drag canvas to pan · Scroll wheel to zoom · Click any branch node (or its +N pill) to expand shared access in-place · Export SVG/PNG.");
+        builder.CloseElement();
+        builder.OpenElement(125, "span");
+        builder.AddAttribute(126, "class", "mono muted");
+        builder.AddContent(127, $"{branches.Count} direct · {_expandedKeys.Count} expanded");
+        builder.CloseElement();
         builder.CloseElement();
 
         builder.CloseElement(); // mindmap-canvas
     };
 
-    private void DrawSideBranches(
+    private void DrawExpandableSide(
         Microsoft.AspNetCore.Components.Rendering.RenderTreeBuilder builder,
-        List<BranchNode> sideLeaves,
+        List<Tier1Node> sideBranches,
         bool isRight,
         double cx,
         double cy,
         double centerW,
-        double nodeX,
-        double nodeW,
-        double nodeH,
-        double rowGap,
-        double totalHeight)
+        double t1X,
+        double t1W,
+        double t1H,
+        double t1Gap,
+        double t2W,
+        double t2H,
+        double t2Gap,
+        double totalHeight,
+        double sideHeight,
+        bool hasQuery,
+        Func<string, string, string, bool> matches)
     {
-        if (sideLeaves.Count == 0) return;
+        if (sideBranches.Count == 0) return;
 
-        var totalSpan = (sideLeaves.Count - 1) * rowGap;
-        var startY = (totalHeight - totalSpan) / 2.0;
+        double cursorY = (totalHeight - sideHeight) / 2.0;
 
-        for (var i = 0; i < sideLeaves.Count; i++)
+        foreach (var branch in sideBranches)
         {
-            var leaf = sideLeaves[i];
-            var ny = startY + i * rowGap;
-            var rectY = ny - nodeH / 2.0;
-            var color = EdgeColor(leaf.Kind);
-            var label = EdgeLabel(leaf.Kind);
+            bool isExpanded = _expandedKeys.Contains(branch.Key) && branch.Children.Count > 0;
+            double blockH = isExpanded ? Math.Max(t1Gap, branch.Children.Count * t2Gap + 18.0) : t1Gap;
+            double ny = cursorY + blockH / 2.0;
+            double rectY = ny - t1H / 2.0;
+
+            var color = EdgeColor(branch.Kind);
+            var label = EdgeLabel(branch.Kind);
+            bool branchMatch = matches(branch.Title, branch.Subtitle, branch.Kind) ||
+                               (isExpanded && branch.Children.Any(c => matches(c.Title, c.Subtitle, c.Kind)));
 
             var sx = isRight ? cx + centerW / 2.0 : cx - centerW / 2.0;
             var sy = cy;
-            var ex = isRight ? nodeX : nodeX + nodeW;
+            var ex = isRight ? t1X : t1X + t1W;
             var ey = ny;
-            var ctrl1X = isRight ? sx + (ex - sx) * 0.48 : sx - (sx - ex) * 0.48;
-            var ctrl2X = isRight ? sx + (ex - sx) * 0.58 : sx - (sx - ex) * 0.58;
+            var c1X = isRight ? sx + (ex - sx) * 0.45 : sx - (sx - ex) * 0.45;
+            var c2X = isRight ? sx + (ex - sx) * 0.62 : sx - (sx - ex) * 0.62;
 
-            var pathD = $"M {F(sx)} {F(sy)} C {F(ctrl1X)} {F(sy)}, {F(ctrl2X)} {F(ey)}, {F(ex)} {F(ey)}";
-
-            // Smooth curved Bézier branch
-            builder.OpenElement(100, "path");
-            builder.AddAttribute(101, "d", pathD);
-            builder.AddAttribute(102, "fill", "none");
-            builder.AddAttribute(103, "stroke", color);
-            builder.AddAttribute(104, "stroke-width", "2.4");
-            builder.AddAttribute(105, "stroke-opacity", "0.78");
+            // Tier-1 Bézier branch
+            builder.OpenElement(200, "path");
+            builder.AddAttribute(201, "class", hasQuery && !branchMatch ? "mm-edge is-dimmed" : "mm-edge");
+            builder.AddAttribute(202, "d", $"M {F(sx)} {F(sy)} C {F(c1X)} {F(sy)}, {F(c2X)} {F(ey)}, {F(ex)} {F(ey)}");
+            builder.AddAttribute(203, "fill", "none");
+            builder.AddAttribute(204, "stroke", color);
+            builder.AddAttribute(205, "stroke-width", isExpanded ? "2.8" : "2.2");
+            builder.AddAttribute(206, "stroke-opacity", "0.82");
             builder.CloseElement();
 
-            // Junction dot on leaf edge
-            builder.OpenElement(106, "circle");
-            builder.AddAttribute(107, "cx", F(ex));
-            builder.AddAttribute(108, "cy", F(ey));
-            builder.AddAttribute(109, "r", "4");
-            builder.AddAttribute(110, "fill", color);
-            builder.CloseElement();
-
-            // Midpoint permission pill badge on the curved branch
+            // Midpoint permission pill
             var mx = (sx + ex) / 2.0;
             var my = (sy + ey) / 2.0;
-            var pillW = Math.Max(68, label.Length * 6.4 + 14);
-            builder.OpenElement(111, "rect");
-            builder.AddAttribute(112, "x", F(mx - pillW / 2.0));
-            builder.AddAttribute(113, "y", F(my - 10));
-            builder.AddAttribute(114, "width", F(pillW));
-            builder.AddAttribute(115, "height", "20");
-            builder.AddAttribute(116, "rx", "10");
-            builder.AddAttribute(117, "fill", "var(--surface)");
-            builder.AddAttribute(118, "stroke", color);
-            builder.AddAttribute(119, "stroke-width", "1.3");
+            var pillW = Math.Max(66, label.Length * 6.3 + 14);
+            builder.OpenElement(207, "g");
+            builder.AddAttribute(208, "class", hasQuery && !branchMatch ? "mm-edge is-dimmed" : "mm-edge");
+            builder.OpenElement(209, "rect");
+            builder.AddAttribute(210, "x", F(mx - pillW / 2.0));
+            builder.AddAttribute(211, "y", F(my - 9.5));
+            builder.AddAttribute(212, "width", F(pillW));
+            builder.AddAttribute(213, "height", "19");
+            builder.AddAttribute(214, "rx", "9.5");
+            builder.AddAttribute(215, "fill", "var(--surface)");
+            builder.AddAttribute(216, "stroke", color);
+            builder.AddAttribute(217, "stroke-width", "1.3");
+            builder.CloseElement();
+            builder.OpenElement(218, "text");
+            builder.AddAttribute(219, "x", F(mx));
+            builder.AddAttribute(220, "y", F(my + 3.5));
+            builder.AddAttribute(221, "text-anchor", "middle");
+            builder.AddAttribute(222, "fill", color);
+            builder.AddAttribute(223, "font-size", "9.5");
+            builder.AddAttribute(224, "font-weight", "700");
+            builder.AddContent(225, label);
+            builder.CloseElement();
             builder.CloseElement();
 
-            builder.OpenElement(120, "text");
-            builder.AddAttribute(121, "x", F(mx));
-            builder.AddAttribute(122, "y", F(my + 3.5));
-            builder.AddAttribute(123, "text-anchor", "middle");
-            builder.AddAttribute(124, "fill", color);
-            builder.AddAttribute(125, "font-size", "9.5");
-            builder.AddAttribute(126, "font-weight", "700");
-            builder.AddContent(127, label);
-            builder.CloseElement();
-
-            // Interactive leaf node card
-            builder.OpenElement(130, "g");
-            builder.AddAttribute(131, "class", "mm-node");
-            if (leaf.MailboxGuid.HasValue)
+            // Expanded Tier-2 children radiating outward
+            if (isExpanded)
             {
-                var g = leaf.MailboxGuid.Value;
-                builder.AddAttribute(132, "onclick", EventCallback.Factory.Create(this, () => FocusMailbox(g)));
+                double t2X = isRight ? (t1X + t1W + 78.0) : (t1X - 78.0 - t2W);
+                double childSpan = (branch.Children.Count - 1) * t2Gap;
+                double childStartY = ny - childSpan / 2.0;
+
+                for (var ci = 0; ci < branch.Children.Count; ci++)
+                {
+                    var child = branch.Children[ci];
+                    double cY = childStartY + ci * t2Gap;
+                    var cColor = EdgeColor(child.Kind);
+                    bool childMatch = matches(child.Title, child.Subtitle, child.Kind);
+
+                    double csx = isRight ? t1X + t1W : t1X;
+                    double cex = isRight ? t2X : t2X + t2W;
+                    double cmid = (csx + cex) / 2.0;
+
+                    builder.OpenElement(240, "path");
+                    builder.AddAttribute(241, "class", hasQuery && !childMatch ? "mm-edge is-dimmed" : "mm-edge");
+                    builder.AddAttribute(242, "d", $"M {F(csx)} {F(ny)} C {F(cmid)} {F(ny)}, {F(cmid)} {F(cY)}, {F(cex)} {F(cY)}");
+                    builder.AddAttribute(243, "fill", "none");
+                    builder.AddAttribute(244, "stroke", cColor);
+                    builder.AddAttribute(245, "stroke-width", "1.8");
+                    builder.AddAttribute(246, "stroke-dasharray", "4 2.5");
+                    builder.AddAttribute(247, "stroke-opacity", "0.8");
+                    builder.CloseElement();
+
+                    var localChild = child;
+                    var childCss = hasQuery ? (childMatch ? "mm-node is-match" : "mm-node is-dimmed") : "mm-node";
+                    builder.OpenElement(250, "g");
+                    builder.AddAttribute(251, "class", childCss);
+                    builder.AddAttribute(252, "onclick", EventCallback.Factory.Create(this, () => SelectTier2(localChild)));
+
+                    builder.OpenElement(253, "rect");
+                    builder.AddAttribute(254, "x", F(t2X));
+                    builder.AddAttribute(255, "y", F(cY - t2H / 2.0));
+                    builder.AddAttribute(256, "width", F(t2W));
+                    builder.AddAttribute(257, "height", F(t2H));
+                    builder.AddAttribute(258, "rx", "9");
+                    builder.AddAttribute(259, "fill", "var(--surface)");
+                    builder.AddAttribute(260, "stroke", cColor);
+                    builder.AddAttribute(261, "stroke-opacity", "0.65");
+                    builder.AddAttribute(262, "stroke-width", "1.4");
+                    builder.CloseElement();
+
+                    builder.OpenElement(263, "text");
+                    builder.AddAttribute(264, "x", F(t2X + 10));
+                    builder.AddAttribute(265, "y", F(cY - 2));
+                    builder.AddAttribute(266, "fill", "var(--text)");
+                    builder.AddAttribute(267, "font-size", "11");
+                    builder.AddAttribute(268, "font-weight", "600");
+                    builder.AddContent(269, Truncate(child.Title, 25));
+                    builder.CloseElement();
+
+                    builder.OpenElement(270, "text");
+                    builder.AddAttribute(271, "x", F(t2X + 10));
+                    builder.AddAttribute(272, "y", F(cY + 13));
+                    builder.AddAttribute(273, "fill", cColor);
+                    builder.AddAttribute(274, "font-size", "9.5");
+                    builder.AddAttribute(275, "font-weight", "700");
+                    builder.AddContent(276, EdgeLabel(child.Kind));
+                    builder.CloseElement();
+
+                    builder.CloseElement(); // child g
+                }
             }
-            else if (!string.IsNullOrEmpty(leaf.PrincipalKey))
+
+            // Tier-1 Node Card
+            var localBranch = branch;
+            var nodeCss = hasQuery ? (branchMatch ? "mm-node is-match" : "mm-node is-dimmed") : "mm-node";
+            builder.OpenElement(280, "g");
+            builder.AddAttribute(281, "class", nodeCss);
+            builder.AddAttribute(282, "onclick", EventCallback.Factory.Create(this, () => ToggleExpand(localBranch)));
+
+            builder.OpenElement(283, "title");
+            builder.AddContent(284, $"{branch.Title}\n{branch.Subtitle}\nPermission: {label}" +
+                                    (branch.Children.Count > 0 ? $"\nClick to {(isExpanded ? "collapse" : "expand")} {branch.Children.Count} related link(s)" : ""));
+            builder.CloseElement();
+
+            builder.OpenElement(285, "rect");
+            builder.AddAttribute(286, "x", F(t1X));
+            builder.AddAttribute(287, "y", F(rectY));
+            builder.AddAttribute(288, "width", F(t1W));
+            builder.AddAttribute(289, "height", F(t1H));
+            builder.AddAttribute(290, "rx", "12");
+            builder.AddAttribute(291, "fill", "var(--surface)");
+            builder.AddAttribute(292, "stroke", color);
+            builder.AddAttribute(293, "stroke-opacity", isExpanded ? "1" : "0.7");
+            builder.AddAttribute(294, "stroke-width", isExpanded ? "2.2" : "1.6");
+            builder.CloseElement();
+
+            builder.OpenElement(295, "rect");
+            builder.AddAttribute(296, "x", F(t1X + 1));
+            builder.AddAttribute(297, "y", F(rectY + 8));
+            builder.AddAttribute(298, "width", "4");
+            builder.AddAttribute(299, "height", F(t1H - 16));
+            builder.AddAttribute(300, "rx", "2");
+            builder.AddAttribute(301, "fill", color);
+            builder.CloseElement();
+
+            builder.OpenElement(302, "text");
+            builder.AddAttribute(303, "x", F(t1X + 14));
+            builder.AddAttribute(304, "y", F(rectY + 23));
+            builder.AddAttribute(305, "fill", "var(--text)");
+            builder.AddAttribute(306, "font-size", "12");
+            builder.AddAttribute(307, "font-weight", "700");
+            builder.AddContent(308, Truncate(branch.Title, 28));
+            builder.CloseElement();
+
+            builder.OpenElement(309, "text");
+            builder.AddAttribute(310, "x", F(t1X + 14));
+            builder.AddAttribute(311, "y", F(rectY + 42));
+            builder.AddAttribute(312, "fill", "var(--text-2)");
+            builder.AddAttribute(313, "font-size", "10.5");
+            builder.AddContent(314, Truncate(branch.Subtitle, 30));
+            builder.CloseElement();
+
+            // Expand/Collapse "+N" pill badge on outer edge of Tier-1 node
+            if (branch.Children.Count > 0)
             {
-                var p = leaf.PrincipalKey;
-                builder.AddAttribute(132, "onclick", EventCallback.Factory.Create(this, () => FocusPrincipal(p)));
+                var badgeText = isExpanded ? "−" : $"+{branch.Children.Count}";
+                var bx = isRight ? (t1X + t1W - 16) : (t1X - 16);
+                var by = ny - 10;
+
+                builder.OpenElement(320, "g");
+                builder.AddAttribute(321, "class", "mm-expand-btn");
+                builder.OpenElement(322, "rect");
+                builder.AddAttribute(323, "x", F(bx));
+                builder.AddAttribute(324, "y", F(by));
+                builder.AddAttribute(325, "width", "32");
+                builder.AddAttribute(326, "height", "20");
+                builder.AddAttribute(327, "rx", "10");
+                builder.AddAttribute(328, "fill", isExpanded ? "var(--primary)" : "var(--surface-2)");
+                builder.AddAttribute(329, "stroke", "var(--primary)");
+                builder.AddAttribute(330, "stroke-width", "1.4");
+                builder.CloseElement();
+
+                builder.OpenElement(331, "text");
+                builder.AddAttribute(332, "x", F(bx + 16));
+                builder.AddAttribute(333, "y", F(by + 13.5));
+                builder.AddAttribute(334, "text-anchor", "middle");
+                builder.AddAttribute(335, "fill", isExpanded ? "#ffffff" : "var(--primary)");
+                builder.AddAttribute(336, "font-size", "10.5");
+                builder.AddAttribute(337, "font-weight", "800");
+                builder.AddContent(338, badgeText);
+                builder.CloseElement();
+                builder.CloseElement();
             }
 
-            builder.OpenElement(133, "title");
-            builder.AddContent(134, $"{leaf.Title}\n{leaf.Subtitle}\nPermission: {label}");
-            builder.CloseElement();
+            builder.CloseElement(); // Tier-1 g
 
-            builder.OpenElement(135, "rect");
-            builder.AddAttribute(136, "x", F(nodeX));
-            builder.AddAttribute(137, "y", F(rectY));
-            builder.AddAttribute(138, "width", F(nodeW));
-            builder.AddAttribute(139, "height", F(nodeH));
-            builder.AddAttribute(140, "rx", "12");
-            builder.AddAttribute(141, "fill", "var(--surface-2)");
-            builder.AddAttribute(142, "stroke", color);
-            builder.AddAttribute(143, "stroke-opacity", "0.65");
-            builder.AddAttribute(144, "stroke-width", "1.6");
-            builder.CloseElement();
-
-            // Left accent stripe inside node
-            builder.OpenElement(145, "rect");
-            builder.AddAttribute(146, "x", F(nodeX + 1));
-            builder.AddAttribute(147, "y", F(rectY + 8));
-            builder.AddAttribute(148, "width", "4");
-            builder.AddAttribute(149, "height", F(nodeH - 16));
-            builder.AddAttribute(150, "rx", "2");
-            builder.AddAttribute(151, "fill", color);
-            builder.CloseElement();
-
-            builder.OpenElement(152, "text");
-            builder.AddAttribute(153, "x", F(nodeX + 15));
-            builder.AddAttribute(154, "y", F(rectY + 23));
-            builder.AddAttribute(155, "fill", "var(--text)");
-            builder.AddAttribute(156, "font-size", "12");
-            builder.AddAttribute(157, "font-weight", "700");
-            builder.AddContent(158, Truncate(leaf.Title, 30));
-            builder.CloseElement();
-
-            builder.OpenElement(159, "text");
-            builder.AddAttribute(160, "x", F(nodeX + 15));
-            builder.AddAttribute(161, "y", F(rectY + 41));
-            builder.AddAttribute(162, "fill", "var(--text-2)");
-            builder.AddAttribute(163, "font-size", "10.5");
-            builder.AddContent(164, Truncate(leaf.Subtitle, 33));
-            builder.CloseElement();
-
-            builder.CloseElement(); // node g
+            cursorY += blockH;
         }
     }
-
-    private RenderFragment RenderMultiHubMindMap() => builder =>
-    {
-        // Multi-hub horizontal mind map: Root "Tenant Permissions" -> Top Delegate Hubs -> Branching Mailbox Leaves
-        var hubs = FilteredPermissions
-            .GroupBy(p => p.DelegateUser, StringComparer.OrdinalIgnoreCase)
-            .OrderByDescending(g => g.Select(x => x.ExchangeGuid).Distinct().Count())
-            .ThenBy(g => g.Key, StringComparer.OrdinalIgnoreCase)
-            .Take(8)
-            .Select(g => new
-            {
-                Principal = g.Key,
-                Links = g.GroupBy(x => (x.ExchangeGuid, x.PermissionKind))
-                    .Select(x => x.First())
-                    .Take(5)
-                    .ToList(),
-                TotalCount = g.Count()
-            })
-            .ToList();
-
-        const double width = 1080.0;
-        const double rootX = 32.0;
-        const double rootW = 190.0;
-        const double rootH = 68.0;
-        const double hubX = 320.0;
-        const double hubW = 240.0;
-        const double hubH = 50.0;
-        const double leafX = 690.0;
-        const double leafW = 355.0;
-        const double leafH = 34.0;
-        const double leafGap = 42.0;
-        const double hubPadding = 26.0;
-
-        // Calculate vertical layout per hub cluster
-        var hubLayouts = new List<(string Principal, int TotalCount, double HubY, List<(MailboxPermissionDto Edge, double LeafY)> Leaves)>();
-        var cursorY = 30.0;
-        foreach (var h in hubs)
-        {
-            var leafPositions = new List<(MailboxPermissionDto, double)>();
-            var startY = cursorY;
-            for (var i = 0; i < h.Links.Count; i++)
-            {
-                leafPositions.Add((h.Links[i], cursorY + leafH / 2.0));
-                cursorY += leafGap;
-            }
-            var endY = cursorY - (leafGap - leafH);
-            var hubY = (startY + endY) / 2.0;
-            hubLayouts.Add((h.Principal, h.TotalCount, hubY, leafPositions));
-            cursorY += hubPadding;
-        }
-
-        var height = Math.Max(360.0, cursorY + 14.0);
-        var rootY = height / 2.0;
-        var zoomWidthPct = (_zoom * 100.0).ToString("F0", CultureInfo.InvariantCulture);
-
-        builder.OpenElement(0, "div");
-        builder.AddAttribute(1, "class", "mindmap-canvas");
-
-        builder.OpenElement(2, "svg");
-        builder.AddAttribute(3, "viewBox", $"0 0 {F(width)} {F(height)}");
-        builder.AddAttribute(4, "style", $"width:{zoomWidthPct}%; min-width:780px; height:auto; display:block; margin:0 auto;");
-        builder.AddAttribute(5, "role", "img");
-        builder.AddAttribute(6, "aria-label", "Multi-hub tenant permissions mind map");
-
-        // Root node
-        builder.OpenElement(10, "rect");
-        builder.AddAttribute(11, "x", F(rootX));
-        builder.AddAttribute(12, "y", F(rootY - rootH / 2.0));
-        builder.AddAttribute(13, "width", F(rootW));
-        builder.AddAttribute(14, "height", F(rootH));
-        builder.AddAttribute(15, "rx", "16");
-        builder.AddAttribute(16, "fill", "var(--surface)");
-        builder.AddAttribute(17, "stroke", "var(--primary)");
-        builder.AddAttribute(18, "stroke-width", "2.4");
-        builder.CloseElement();
-
-        builder.OpenElement(19, "text");
-        builder.AddAttribute(20, "x", F(rootX + rootW / 2.0));
-        builder.AddAttribute(21, "y", F(rootY - 6));
-        builder.AddAttribute(22, "text-anchor", "middle");
-        builder.AddAttribute(23, "fill", "var(--text)");
-        builder.AddAttribute(24, "font-size", "13");
-        builder.AddAttribute(25, "font-weight", "800");
-        builder.AddContent(26, "Delegation Tree");
-        builder.CloseElement();
-
-        builder.OpenElement(27, "text");
-        builder.AddAttribute(28, "x", F(rootX + rootW / 2.0));
-        builder.AddAttribute(29, "y", F(rootY + 14));
-        builder.AddAttribute(30, "text-anchor", "middle");
-        builder.AddAttribute(31, "fill", "var(--text-2)");
-        builder.AddAttribute(32, "font-size", "10.5");
-        builder.AddContent(33, $"Top {hubs.Count} of {_principals.Count} principals");
-        builder.CloseElement();
-
-        foreach (var hl in hubLayouts)
-        {
-            // Curve from Root -> Principal Hub
-            var rSx = rootX + rootW;
-            var rEx = hubX;
-            var rMid = (rSx + rEx) / 2.0;
-            builder.OpenElement(40, "path");
-            builder.AddAttribute(41, "d", $"M {F(rSx)} {F(rootY)} C {F(rMid)} {F(rootY)}, {F(rMid)} {F(hl.HubY)}, {F(rEx)} {F(hl.HubY)}");
-            builder.AddAttribute(42, "fill", "none");
-            builder.AddAttribute(43, "stroke", "var(--primary)");
-            builder.AddAttribute(44, "stroke-opacity", "0.55");
-            builder.AddAttribute(45, "stroke-width", "2");
-            builder.CloseElement();
-
-            // Leaves + curves from Principal Hub -> Mailboxes
-            foreach (var (edge, ly) in hl.Leaves)
-            {
-                var color = EdgeColor(edge.PermissionKind);
-                var lSx = hubX + hubW;
-                var lEx = leafX;
-                var lMid = (lSx + lEx) / 2.0;
-
-                builder.OpenElement(50, "path");
-                builder.AddAttribute(51, "d", $"M {F(lSx)} {F(hl.HubY)} C {F(lMid)} {F(hl.HubY)}, {F(lMid)} {F(ly)}, {F(lEx)} {F(ly)}");
-                builder.AddAttribute(52, "fill", "none");
-                builder.AddAttribute(53, "stroke", color);
-                builder.AddAttribute(54, "stroke-opacity", "0.75");
-                builder.AddAttribute(55, "stroke-width", "1.9");
-                builder.CloseElement();
-
-                var guid = edge.ExchangeGuid;
-                builder.OpenElement(60, "g");
-                builder.AddAttribute(61, "class", "mm-node");
-                builder.AddAttribute(62, "onclick", EventCallback.Factory.Create(this, () => FocusMailbox(guid)));
-
-                builder.OpenElement(63, "rect");
-                builder.AddAttribute(64, "x", F(leafX));
-                builder.AddAttribute(65, "y", F(ly - leafH / 2.0));
-                builder.AddAttribute(66, "width", F(leafW));
-                builder.AddAttribute(67, "height", F(leafH));
-                builder.AddAttribute(68, "rx", "9");
-                builder.AddAttribute(69, "fill", "var(--surface-2)");
-                builder.AddAttribute(70, "stroke", color);
-                builder.AddAttribute(71, "stroke-opacity", "0.55");
-                builder.AddAttribute(72, "stroke-width", "1.3");
-                builder.CloseElement();
-
-                builder.OpenElement(73, "text");
-                builder.AddAttribute(74, "x", F(leafX + 12));
-                builder.AddAttribute(75, "y", F(ly + 4));
-                builder.AddAttribute(76, "fill", "var(--text)");
-                builder.AddAttribute(77, "font-size", "11.5");
-                builder.AddAttribute(78, "font-weight", "600");
-                builder.AddContent(79, Truncate(edge.MailboxDisplayName, 30));
-                builder.CloseElement();
-
-                builder.OpenElement(80, "text");
-                builder.AddAttribute(81, "x", F(leafX + leafW - 10));
-                builder.AddAttribute(82, "y", F(ly + 4));
-                builder.AddAttribute(83, "text-anchor", "end");
-                builder.AddAttribute(84, "fill", color);
-                builder.AddAttribute(85, "font-size", "10");
-                builder.AddAttribute(86, "font-weight", "700");
-                builder.AddContent(87, EdgeLabel(edge.PermissionKind));
-                builder.CloseElement();
-
-                builder.CloseElement(); // leaf g
-            }
-
-            // Principal hub card
-            var principalName = hl.Principal;
-            builder.OpenElement(90, "g");
-            builder.AddAttribute(91, "class", "mm-node");
-            builder.AddAttribute(92, "onclick", EventCallback.Factory.Create(this, () => FocusPrincipal(principalName)));
-
-            builder.OpenElement(93, "rect");
-            builder.AddAttribute(94, "x", F(hubX));
-            builder.AddAttribute(95, "y", F(hl.HubY - hubH / 2.0));
-            builder.AddAttribute(96, "width", F(hubW));
-            builder.AddAttribute(97, "height", F(hubH));
-            builder.AddAttribute(98, "rx", "12");
-            builder.AddAttribute(99, "fill", "var(--surface)");
-            builder.AddAttribute(100, "stroke", "var(--primary-2)");
-            builder.AddAttribute(101, "stroke-width", "1.8");
-            builder.CloseElement();
-
-            builder.OpenElement(102, "text");
-            builder.AddAttribute(103, "x", F(hubX + 12));
-            builder.AddAttribute(104, "y", F(hl.HubY - 3));
-            builder.AddAttribute(105, "fill", "var(--text)");
-            builder.AddAttribute(106, "font-size", "11.5");
-            builder.AddAttribute(107, "font-weight", "700");
-            builder.AddContent(108, Truncate(hl.Principal, 28));
-            builder.CloseElement();
-
-            builder.OpenElement(109, "text");
-            builder.AddAttribute(110, "x", F(hubX + 12));
-            builder.AddAttribute(111, "y", F(hl.HubY + 14));
-            builder.AddAttribute(112, "fill", "var(--text-2)");
-            builder.AddAttribute(113, "font-size", "10");
-            builder.AddContent(114, $"{hl.TotalCount} delegation(s) — click to focus");
-            builder.CloseElement();
-
-            builder.CloseElement(); // hub g
-        }
-
-        builder.CloseElement(); // svg
-
-        builder.OpenElement(120, "div");
-        builder.AddAttribute(121, "class", "mindmap-footer");
-        builder.OpenElement(122, "span");
-        builder.AddAttribute(123, "class", "muted");
-        builder.AddContent(124, "Click any delegate principal or mailbox node to zoom into its full radial mind map.");
-        builder.CloseElement();
-        builder.CloseElement();
-
-        builder.CloseElement(); // canvas
-    };
 
     private static string EdgeColor(string kind) => kind switch
     {
