@@ -163,8 +163,14 @@ else
             @if (_detail.Permissions.Count > 0 && !s.UnavailableFields.Contains("Permissions"))
             {
                 <div class="filter-row">
-                    <button type="button" class="chip-btn @(_delegateView == "mindmap" ? "active" : "")" @onclick='() => _delegateView = "mindmap"'>Mind Map</button>
-                    <button type="button" class="chip-btn @(_delegateView == "table" ? "active" : "")" @onclick='() => _delegateView = "table"'>Table</button>
+                    <a href="mailbox/@ExchangeGuid?delegates=mindmap"
+                       class="chip-btn @(_delegateView == "mindmap" ? "active" : "")"
+                       @onclick='() => _delegateView = "mindmap"'
+                       @onclick:preventDefault="true">Mind Map</a>
+                    <a href="mailbox/@ExchangeGuid?delegates=table"
+                       class="chip-btn @(_delegateView == "table" ? "active" : "")"
+                       @onclick='() => _delegateView = "table"'
+                       @onclick:preventDefault="true">Simple Table</a>
                 </div>
             }
         </div>
@@ -218,12 +224,19 @@ else
 @code {
     [Parameter] public Guid ExchangeGuid { get; set; }
 
+    [SupplyParameterFromQuery(Name = "delegates")]
+    public string? DelegatesViewQuery { get; set; }
+
     private MailboxDetailDto? _detail;
     private bool _loading = true;
     private string _delegateView = "mindmap";
 
     protected override async Task OnParametersSetAsync()
     {
+        if (!string.IsNullOrWhiteSpace(DelegatesViewQuery))
+        {
+            _delegateView = DelegatesViewQuery.Equals("table", StringComparison.OrdinalIgnoreCase) ? "table" : "mindmap";
+        }
         _loading = true;
         try
         {

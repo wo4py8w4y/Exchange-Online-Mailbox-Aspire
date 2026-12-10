@@ -308,9 +308,12 @@ tbody tr:hover { background: color-mix(in srgb, var(--primary) 5%, transparent);
 /* ── Filter Bar & Pager ────────────────────────────────────── */
 .filter-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .chip-btn {
+    display: inline-flex; align-items: center; justify-content: center;
     height: 30px; padding: 0 12px; border-radius: 999px; cursor: pointer;
-    border: 1px solid var(--border); background: var(--surface-2); font-size: 12px; font-weight: 600;
+    border: 1px solid var(--border); background: var(--surface-2); color: var(--text);
+    font-size: 12px; font-weight: 600; text-decoration: none;
 }
+.chip-btn:hover { border-color: var(--primary); text-decoration: none; }
 .chip-btn.active { border-color: var(--primary); background: var(--primary-soft); color: var(--primary); }
 
 .pager {
