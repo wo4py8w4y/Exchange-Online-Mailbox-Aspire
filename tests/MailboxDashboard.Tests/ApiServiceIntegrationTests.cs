@@ -11,6 +11,7 @@ namespace MailboxDashboard.Tests;
 public sealed class ApiServiceIntegrationTests : IAsyncLifetime
 {
     private readonly string _tempDbPath = Path.Combine(Path.GetTempPath(), $"mailbox-test-{Guid.NewGuid():N}.db");
+    private readonly string _tempConfigPath = Path.Combine(Path.GetTempPath(), $"mailbox-config-{Guid.NewGuid():N}.json");
     private WebApplicationFactory<Program> _factory = null!;
     private HttpClient _client = null!;
 
@@ -24,6 +25,7 @@ public sealed class ApiServiceIntegrationTests : IAsyncLifetime
                 {
                     config.AddInMemoryCollection(new Dictionary<string, string?>
                     {
+                        ["MailboxDashboard:ConfigFilePath"] = _tempConfigPath,
                         ["MailboxDashboard:StorageMode"] = "Sqlite",
                         ["MailboxDashboard:SqlitePath"] = _tempDbPath,
                         ["MailboxDashboard:Collection:DemoMailboxCount"] = "40",
@@ -42,6 +44,7 @@ public sealed class ApiServiceIntegrationTests : IAsyncLifetime
         _client.Dispose();
         await _factory.DisposeAsync();
         try { if (File.Exists(_tempDbPath)) File.Delete(_tempDbPath); } catch { }
+        try { if (File.Exists(_tempConfigPath)) File.Delete(_tempConfigPath); } catch { }
     }
 
     [Fact]
@@ -94,5 +97,61 @@ public sealed class ApiServiceIntegrationTests : IAsyncLifetime
         var importResult = await importResp.Content.ReadFromJsonAsync<LegacyImportResultDto>();
         Assert.NotNull(importResult);
         Assert.Equal(40, importResult.MailboxesImported);
+    }
+
+    [Fact]
+    public async Task ConfigurationEndpoints_PersistReloadAndMaskSecrets()
+    {
+        var initial = await _client.GetFromJsonAsync<AppConfigurationDto>("/api/v1/config");
+        Assert.NotNull(initial);
+        Assert.Equal("Executive", initial.Visualizations.LayoutPreset);
+        Assert.False(initial.Graph.HasClientSecret);
+
+        var updateReq = new UpdateConfigurationRequest(
+            ConfigFilePath: _tempConfigPath,
+            StorageMode: initial.StorageMode,
+            SqlitePath: initial.SqlitePath,
+            Thresholds: new MailboxDashboard.Core.Options.ThresholdOptions { WarningPercent = 80, CriticalPercent = 92 },
+            Monitoring: initial.Monitoring,
+            Collection: initial.Collection,
+            GraphTenantId: "contoso-tenant-id",
+            GraphClientId: "contoso-client-id",
+            GraphNewClientSecret: "super-secret-value",
+            GraphClearClientSecret: false,
+            GraphCertificatePath: "/certs/app.pfx",
+            GraphNewCertificatePassword: null,
+            GraphClearCertificatePassword: false,
+            GraphMappingCsvPath: "config/custom-map.csv",
+            GraphUsagePeriod: "D30",
+            GraphIncludeUserPurpose: true,
+            ExchangeOnline: initial.ExchangeOnline,
+            Notifications: initial.Notifications,
+            Visualizations: new MailboxDashboard.Core.Options.DashboardVisualizationOptions
+            {
+                LayoutPreset = "Custom",
+                TenantDisplayName = "Contoso Government",
+                KpiStripStyle = "Executive6",
+                HealthChartType = "Donut",
+                StorageTrendChartType = "GroupedBars",
+                SecondaryTrendChartType = "AreaLine",
+                QuotaChartType = "QuotaTube",
+                TopConsumersChartType = "RankedTable",
+                ActivityChartType = "ExecutivePanel",
+                DefaultPermissionsView = "mindmap",
+                ShowMailboxTableOnOverview = true
+            });
+
+        var putResp = await _client.PutAsJsonAsync("/api/v1/config", updateReq);
+        Assert.Equal(HttpStatusCode.OK, putResp.StatusCode);
+        var updated = await putResp.Content.ReadFromJsonAsync<AppConfigurationDto>();
+        Assert.NotNull(updated);
+        Assert.True(updated.ConfigFileExists);
+        Assert.True(File.Exists(_tempConfigPath));
+
+        var raw = await _client.GetFromJsonAsync<RawConfigFileDto>("/api/v1/config/raw");
+        Assert.NotNull(raw);
+        Assert.True(raw.Exists);
+        Assert.Contains("Contoso Government", raw.JsonContent);
+        Assert.Contains("config/custom-map.csv", raw.JsonContent);
     }
 }

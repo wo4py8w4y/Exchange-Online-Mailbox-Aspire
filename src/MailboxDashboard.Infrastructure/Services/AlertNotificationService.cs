@@ -22,7 +22,7 @@ public sealed record AlertEvaluationOutcome(
 public sealed class AlertNotificationService(
     MailboxDbContext db,
     IHttpClientFactory httpClientFactory,
-    IOptions<MailboxDashboardOptions> options,
+    IOptionsSnapshot<MailboxDashboardOptions> options,
     ILogger<AlertNotificationService> logger)
 {
     public async Task<AlertEvaluationOutcome> EvaluateAndNotifyAsync(

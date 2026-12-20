@@ -25,12 +25,13 @@
             <span class="nav-label">Operations</span>
             <NavLink href="reports">Reports &amp; Backups</NavLink>
             <NavLink href="collections">Collector &amp; Validation</NavLink>
+            <NavLink href="config">Configuration</NavLink>
             <NavLink href="settings">Appearance &amp; Scopes</NavLink>
         </nav>
 
         <section class="sidebar-card" aria-label="Active workspace">
-            <span class="sidebar-card-label">Active scope</span>
-            <strong>@UiState.ActiveScopeName</strong>
+            <span class="sidebar-card-label">Data source</span>
+            <strong>@(UiState.CollectionHealth?.Collector ?? "Microsoft Graph / Exchange Online")</strong>
             @{
                 var health = UiState.CollectionHealth;
                 var dotTone = health?.State switch
@@ -41,10 +42,30 @@
                     "Failed" => "var(--crit)",
                     _ => "var(--muted)"
                 };
+                var nominalText = health?.State switch
+                {
+                    "Fresh" => "All systems nominal",
+                    "Running" => "Collection running...",
+                    "Stale" => "Telemetry stale",
+                    "Partial" => "Partial collection",
+                    "Failed" => "Collector error",
+                    _ => "Checking collector..."
+                };
             }
-            <span class="conn-dot">
+            @if (health?.CompletedUtc is not null)
+            {
+                <div class="sidebar-meta">
+                    <span class="sidebar-card-label">Last full collection</span>
+                    <span class="mono">@health.CompletedUtc.Value.ToLocalTime().ToString("dd MMM yyyy HH:mm")</span>
+                </div>
+            }
+            <div class="sidebar-meta">
+                <span class="sidebar-card-label">Active scope</span>
+                <span>@UiState.ActiveScopeName</span>
+            </div>
+            <span class="conn-dot" style="margin-top:4px; padding-top:6px; border-top:1px solid var(--border);">
                 <i style="--tone: @dotTone"></i>
-                @(health is null ? "Checking collector..." : $"{health.State} ({health.Collector ?? "None"})")
+                <span>@nominalText</span>
             </span>
         </section>
     </aside>
@@ -52,8 +73,8 @@
     <div class="main">
         <header class="topbar">
             <div class="page-title">
-                <div class="eyebrow">Microsoft 365 / Exchange Online</div>
-                <h1>Exchange Online Mailbox Status</h1>
+                <div class="eyebrow">Microsoft 365 · Exchange Online · @UiState.Visualizations.TenantDisplayName</div>
+                <h1>Exchange Online Mailbox Dashboard</h1>
             </div>
 
             <div class="search-box" title="Supports * and ? wildcards or re: regex">
@@ -78,6 +99,8 @@
                 }
             </select>
 
+            <a href="config" class="btn" title="Configure paths, auth, and visualizations">Config</a>
+
             <button type="button" class="btn" @onclick="CycleThemeAsync" title="Switch theme">
                 @(UiState.ActiveThemeId == "light" ? "Dark" : "Theme")
             </button>
@@ -99,9 +122,11 @@
         {
             var scopesTask = Api.GetScopesAsync();
             var healthTask = Api.GetCollectionHealthAsync();
-            await Task.WhenAll(scopesTask, healthTask);
+            var configTask = Api.GetConfigurationAsync();
+            await Task.WhenAll(scopesTask, healthTask, configTask);
             UiState.SetScopes(scopesTask.Result);
             UiState.SetCollectionHealth(healthTask.Result);
+            UiState.SetVisualizations(configTask.Result.Visualizations);
         }
         catch
         {

@@ -14,6 +14,16 @@ public static class DatabaseRegistration
 {
     public static IHostApplicationBuilder AddMailboxDashboardStorage(this IHostApplicationBuilder builder)
     {
+        var configFilePath = builder.Configuration[$"{MailboxDashboardOptions.SectionName}:ConfigFilePath"];
+        if (string.IsNullOrWhiteSpace(configFilePath))
+            configFilePath = "mailbox-dashboard.config.json";
+
+        var resolvedConfigPath = Path.IsPathRooted(configFilePath)
+            ? configFilePath
+            : Path.GetFullPath(Path.Combine(builder.Environment.ContentRootPath, configFilePath));
+
+        builder.Configuration.AddJsonFile(resolvedConfigPath, optional: true, reloadOnChange: true);
+
         builder.Services.Configure<MailboxDashboardOptions>(
             builder.Configuration.GetSection(MailboxDashboardOptions.SectionName));
 

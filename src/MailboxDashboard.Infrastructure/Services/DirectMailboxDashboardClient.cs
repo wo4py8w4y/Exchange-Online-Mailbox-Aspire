@@ -98,4 +98,32 @@ public sealed class DirectMailboxDashboardClient(IServiceScopeFactory scopeFacto
 
     public Task<LegacyImportResultDto> ImportLegacyJsonAsync(string jsonContent, CancellationToken ct = default)
         => RunOrchestratorAsync(o => o.ImportLegacyJsonAsync(jsonContent, ct));
+
+    public Task<AppConfigurationDto> GetConfigurationAsync(CancellationToken ct = default)
+    {
+        using var scope = scopeFactory.CreateScope();
+        var cfg = scope.ServiceProvider.GetRequiredService<RuntimeConfigService>();
+        return Task.FromResult(cfg.GetConfiguration());
+    }
+
+    public async Task<AppConfigurationDto> UpdateConfigurationAsync(UpdateConfigurationRequest request, CancellationToken ct = default)
+    {
+        await using var scope = scopeFactory.CreateAsyncScope();
+        var cfg = scope.ServiceProvider.GetRequiredService<RuntimeConfigService>();
+        return await cfg.UpdateConfigurationAsync(request, ct);
+    }
+
+    public async Task<RawConfigFileDto> GetRawConfigFileAsync(CancellationToken ct = default)
+    {
+        await using var scope = scopeFactory.CreateAsyncScope();
+        var cfg = scope.ServiceProvider.GetRequiredService<RuntimeConfigService>();
+        return await cfg.GetRawConfigFileAsync(ct);
+    }
+
+    public async Task<AppConfigurationDto> SaveRawConfigFileAsync(string jsonContent, CancellationToken ct = default)
+    {
+        await using var scope = scopeFactory.CreateAsyncScope();
+        var cfg = scope.ServiceProvider.GetRequiredService<RuntimeConfigService>();
+        return await cfg.SaveRawConfigFileAsync(jsonContent, ct);
+    }
 }

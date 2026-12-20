@@ -1,0 +1,792 @@
+@page "/config"
+@inject IMailboxDashboardClient Api
+@inject DashboardUiState UiState
+@inject IJSRuntime JS
+
+<PageTitle>Configuration — Exchange Control Center</PageTitle>
+
+<section class="card">
+    <div class="card-head">
+        <div>
+            <h2>System &amp; Dashboard Configuration</h2>
+            <p>Manage file paths, Microsoft Graph &amp; Exchange Online authentication, JSON config file overrides, and dashboard visualization types.</p>
+        </div>
+        <div class="filter-row">
+            @if (_loaded is not null)
+            {
+                <span class="badge @(_loaded.ConfigFileExists ? "badge-ok" : "badge-info")">
+                    @(_loaded.ConfigFileExists ? "Override File Active" : "Using Default Settings")
+                </span>
+            }
+            <button type="button" class="btn btn-sm" @onclick="LoadAsync" disabled="@_saving">Reload</button>
+        </div>
+    </div>
+
+    <div class="config-tabs" role="tablist" aria-label="Configuration sections">
+        <button type="button" role="tab" aria-selected="@(_tab == "visualizations")"
+                class="chip-btn @(_tab == "visualizations" ? "active" : "")"
+                @onclick='() => _tab = "visualizations"'>Visualizations &amp; Layout</button>
+        <button type="button" role="tab" aria-selected="@(_tab == "auth")"
+                class="chip-btn @(_tab == "auth" ? "active" : "")"
+                @onclick='() => _tab = "auth"'>Auth &amp; Collectors</button>
+        <button type="button" role="tab" aria-selected="@(_tab == "paths")"
+                class="chip-btn @(_tab == "paths" ? "active" : "")"
+                @onclick='() => _tab = "paths"'>Paths &amp; Storage</button>
+        <button type="button" role="tab" aria-selected="@(_tab == "thresholds")"
+                class="chip-btn @(_tab == "thresholds" ? "active" : "")"
+                @onclick='() => _tab = "thresholds"'>Thresholds &amp; Alerts</button>
+        <button type="button" role="tab" aria-selected="@(_tab == "raw")"
+                class="chip-btn @(_tab == "raw" ? "active" : "")"
+                @onclick="OpenRawTabAsync">Config File (JSON)</button>
+    </div>
+
+    @if (!string.IsNullOrWhiteSpace(_statusMessage))
+    {
+        <div class="strip @(_statusIsError ? "strip-crit" : "strip-ok")" role="status" aria-live="polite" style="margin-top:14px;">
+            <div>
+                <strong>@(_statusIsError ? "Configuration Error" : "Configuration Saved")</strong>
+                <span>@_statusMessage</span>
+            </div>
+        </div>
+    }
+
+    @if (_loaded?.RestartRequiredForStorageChange == true)
+    {
+        <div class="strip strip-warn" role="status" style="margin-top:12px;">
+            <div>
+                <strong>Host Restart Recommended</strong>
+                <span>Storage provider or SQLite database path changed since startup. Restart the host process for database path changes to take effect.</span>
+            </div>
+        </div>
+    }
+</section>
+
+@if (_loading)
+{
+    <section class="card"><p class="muted">Loading configuration...</p></section>
+}
+else if (_tab == "raw")
+{
+    <section class="card">
+        <div class="card-head">
+            <div>
+                <h2>Raw Configuration File (JSON)</h2>
+                <p class="mono">@(_rawFile?.ResolvedConfigFilePath ?? _loaded?.ResolvedConfigFilePath)</p>
+            </div>
+            <div class="filter-row">
+                <button type="button" class="btn btn-sm" @onclick="DownloadRawJsonAsync">Download JSON</button>
+                <button type="button" class="btn btn-sm" @onclick="OpenRawTabAsync">Revert</button>
+                <button type="button" class="btn btn-sm btn-primary" @onclick="SaveRawJsonAsync" disabled="@_saving">
+                    @(_saving ? "Saving..." : "Validate & Save JSON")
+                </button>
+            </div>
+        </div>
+        <div class="field">
+            <label for="raw-json-editor">Config File Content (<code>MailboxDashboard</code> section)</label>
+            <textarea id="raw-json-editor"
+                      class="input mono"
+                      style="min-height: 440px; line-height:1.45;"
+                      autocorrect="off"
+                      autocapitalize="none"
+                      spellcheck="false"
+                      @bind="_rawJson"></textarea>
+            <span class="muted" style="font-size:12px;">
+                Existing secrets are represented as <code>***KEEP_EXISTING***</code> so you can edit paths or visualization options without re-entering credentials.
+            </span>
+        </div>
+    </section>
+}
+else
+{
+    <form @onsubmit="SaveAsync" @onsubmit:preventDefault="true" aria-label="MailboxDashboard configuration form">
+        @if (_tab == "visualizations")
+        {
+            <section class="card">
+                <div class="card-head">
+                    <div>
+                        <h2>Dashboard Layout Presets</h2>
+                        <p>Choose a pre-configured layout style or customize individual visualization types below.</p>
+                    </div>
+                </div>
+
+                <div class="preset-grid">
+                    <button type="button"
+                            class="preset-card @(_viz.LayoutPreset == "Executive" ? "active" : "")"
+                            @onclick='() => ApplyPreset("Executive")'>
+                        <div class="preset-head">
+                            <strong>Executive M365 Operations</strong>
+                            <span class="badge badge-info">Reference Layout</span>
+                        </div>
+                        <p class="muted">6-card KPI strip, Area/Line Trend + Health Donut, 7-Day Grouped Bars, Top Consumers progress table, and Service Health summary panel.</p>
+                    </button>
+
+                    <button type="button"
+                            class="preset-card @(_viz.LayoutPreset == "Neon" ? "active" : "")"
+                            @onclick='() => ApplyPreset("Neon")'>
+                        <div class="preset-head">
+                            <strong>Neon Analytics (Classic)</strong>
+                            <span class="badge">Classic</span>
+                        </div>
+                        <p class="muted">4-card glowing KPI strip, Concentric Tier Rings, Vertical Quota Tube, Sankey Governance Flow, Polar Activity Wheel, and Hexagon Cluster.</p>
+                    </button>
+
+                    <button type="button"
+                            class="preset-card @(_viz.LayoutPreset == "Custom" ? "active" : "")"
+                            @onclick='() => _viz.LayoutPreset = "Custom"'>
+                        <div class="preset-head">
+                            <strong>Custom Mix</strong>
+                            <span class="badge">Per-Widget</span>
+                        </div>
+                        <p class="muted">Pick any combination of KPI strip, chart types, tables, and default permissions view individually.</p>
+                    </button>
+                </div>
+
+                <fieldset class="config-fieldset" style="margin-top:18px;">
+                    <legend>Per-Widget Data Visualizations</legend>
+                    <div class="grid grid-2">
+                        <div class="field">
+                            <label for="viz-tenant-name">Tenant / Organization Display Name</label>
+                            <input id="viz-tenant-name" class="input" @bind="_viz.TenantDisplayName" placeholder="e.g. Contoso Enterprise" />
+                        </div>
+
+                        <div class="field">
+                            <label for="viz-kpi-style">KPI Summary Strip</label>
+                            <select id="viz-kpi-style" class="input" @bind="_viz.KpiStripStyle" @bind:after="MarkCustomPreset">
+                                <option value="Executive6">6-Card Executive Strip (M365 Reference)</option>
+                                <option value="Neon4">4-Card Neon Progress Strip</option>
+                            </select>
+                        </div>
+
+                        <div class="field">
+                            <label for="viz-storage-trend">Primary Storage Trend Chart</label>
+                            <select id="viz-storage-trend" class="input" @bind="_viz.StorageTrendChartType" @bind:after="MarkCustomPreset">
+                                <option value="AreaLine">Smooth Area / Line Chart with Forecast</option>
+                                <option value="GroupedBars">Grouped Bar Chart (Primary vs Archive)</option>
+                            </select>
+                        </div>
+
+                        <div class="field">
+                            <label for="viz-health-chart">Health &amp; Disposition Chart</label>
+                            <select id="viz-health-chart" class="input" @bind="_viz.HealthChartType" @bind:after="MarkCustomPreset">
+                                <option value="Donut">Donut Chart with Total &amp; Breakdown</option>
+                                <option value="ConcentricRings">Concentric Tier Rings</option>
+                                <option value="HorizontalBars">Horizontal Status Bars</option>
+                            </select>
+                        </div>
+
+                        <div class="field">
+                            <label for="viz-secondary-trend">Secondary 7-Day Trend Widget</label>
+                            <select id="viz-secondary-trend" class="input" @bind="_viz.SecondaryTrendChartType" @bind:after="MarkCustomPreset">
+                                <option value="GroupedBars">Grouped Bar Chart (Last 7 Days)</option>
+                                <option value="AreaLine">Area / Line Trend</option>
+                                <option value="Hidden">Hidden</option>
+                            </select>
+                        </div>
+
+                        <div class="field">
+                            <label for="viz-quota-chart">Quota Distribution Visualization</label>
+                            <select id="viz-quota-chart" class="input" @bind="_viz.QuotaChartType" @bind:after="MarkCustomPreset">
+                                <option value="HorizontalBars">Horizontal Progress Bars</option>
+                                <option value="QuotaTube">Vertical Quota Tube</option>
+                            </select>
+                        </div>
+
+                        <div class="field">
+                            <label for="viz-top-consumers">Top Storage Consumers Visualization</label>
+                            <select id="viz-top-consumers" class="input" @bind="_viz.TopConsumersChartType" @bind:after="MarkCustomPreset">
+                                <option value="RankedTable">Ranked Progress Bar Table</option>
+                                <option value="HexCluster">Glowing Hexagon Cluster</option>
+                            </select>
+                        </div>
+
+                        <div class="field">
+                            <label for="viz-activity">Governance &amp; Service Health Panel</label>
+                            <select id="viz-activity" class="input" @bind="_viz.ActivityChartType" @bind:after="MarkCustomPreset">
+                                <option value="ExecutivePanel">Executive Compliance Gauge &amp; Service Health</option>
+                                <option value="SankeyAndWheel">Sankey Governance Flow &amp; Radial Activity Wheel</option>
+                            </select>
+                        </div>
+
+                        <div class="field">
+                            <label for="viz-default-perms">Default Shared Mailbox Permission View</label>
+                            <select id="viz-default-perms" class="input" @bind="_viz.DefaultPermissionsView">
+                                <option value="mindmap">Draggable Permission Mind Map (Canvas)</option>
+                                <option value="circular">Circular Concentric Ring</option>
+                                <option value="simple">Simple Card Layout</option>
+                                <option value="table">Delegation Table</option>
+                            </select>
+                        </div>
+
+                        <div class="field" style="justify-content:end;">
+                            <label class="perm-check" for="viz-show-table" style="padding:10px 0;">
+                                <input id="viz-show-table" type="checkbox" @bind="_viz.ShowMailboxTableOnOverview" />
+                                <span>Show Full Sortable Mailbox Table on Overview</span>
+                            </label>
+                        </div>
+                    </div>
+                </fieldset>
+            </section>
+        }
+        else if (_tab == "auth")
+        {
+            <section class="grid grid-2">
+                <article class="card">
+                    <fieldset class="config-fieldset">
+                        <legend>Microsoft Graph Authentication</legend>
+                        <div class="form-grid">
+                            <div class="field">
+                                <label for="graph-tenant">Tenant ID (GUID or domain)</label>
+                                <input id="graph-tenant" class="input mono" @bind="_graphTenantId"
+                                       autocorrect="off" autocapitalize="none" spellcheck="false"
+                                       placeholder="00000000-0000-0000-0000-000000000000" />
+                            </div>
+                            <div class="field">
+                                <label for="graph-client">App Registration Client ID</label>
+                                <input id="graph-client" class="input mono" @bind="_graphClientId"
+                                       autocorrect="off" autocapitalize="none" spellcheck="false"
+                                       placeholder="00000000-0000-0000-0000-000000000000" />
+                            </div>
+                            <div class="field">
+                                <label for="graph-secret">
+                                    Client Secret
+                                    @if (_loaded?.Graph.HasClientSecret == true)
+                                    {
+                                        <span class="badge badge-ok" style="margin-left:6px;">Configured</span>
+                                    }
+                                </label>
+                                <div class="input-with-action">
+                                    <input id="graph-secret"
+                                           type="@(_showClientSecret ? "text" : "password")"
+                                           class="input mono"
+                                           autocomplete="new-password"
+                                           @bind="_graphNewClientSecret"
+                                           placeholder="@(_loaded?.Graph.HasClientSecret == true ? "Leave blank to keep existing secret" : "Enter Entra ID client secret")" />
+                                    <button type="button" class="btn btn-sm"
+                                            aria-pressed="@_showClientSecret"
+                                            @onclick="() => _showClientSecret = !_showClientSecret">
+                                        @(_showClientSecret ? "Hide" : "Show")
+                                    </button>
+                                </div>
+                                @if (_loaded?.Graph.HasClientSecret == true)
+                                {
+                                    <label class="perm-check" for="graph-clear-secret" style="margin-top:4px;">
+                                        <input id="graph-clear-secret" type="checkbox" @bind="_graphClearClientSecret" />
+                                        <span class="muted">Clear stored client secret on save</span>
+                                    </label>
+                                }
+                            </div>
+                            <div class="field">
+                                <label for="graph-cert-pass">
+                                    Certificate Password (PFX)
+                                    @if (_loaded?.Graph.HasCertificatePassword == true)
+                                    {
+                                        <span class="badge badge-ok" style="margin-left:6px;">Configured</span>
+                                    }
+                                </label>
+                                <div class="input-with-action">
+                                    <input id="graph-cert-pass"
+                                           type="@(_showCertPassword ? "text" : "password")"
+                                           class="input mono"
+                                           autocomplete="new-password"
+                                           @bind="_graphNewCertPassword"
+                                           placeholder="@(_loaded?.Graph.HasCertificatePassword == true ? "Leave blank to keep existing password" : "Optional PFX password")" />
+                                    <button type="button" class="btn btn-sm"
+                                            aria-pressed="@_showCertPassword"
+                                            @onclick="() => _showCertPassword = !_showCertPassword">
+                                        @(_showCertPassword ? "Hide" : "Show")
+                                    </button>
+                                </div>
+                                @if (_loaded?.Graph.HasCertificatePassword == true)
+                                {
+                                    <label class="perm-check" for="graph-clear-cert" style="margin-top:4px;">
+                                        <input id="graph-clear-cert" type="checkbox" @bind="_graphClearCertPassword" />
+                                        <span class="muted">Clear stored certificate password on save</span>
+                                    </label>
+                                }
+                            </div>
+                            <div class="field">
+                                <label for="graph-period">Usage Report Period</label>
+                                <select id="graph-period" class="input" @bind="_graphUsagePeriod">
+                                    <option value="D7">D7 (Last 7 Days)</option>
+                                    <option value="D30">D30 (Last 30 Days)</option>
+                                    <option value="D90">D90 (Last 90 Days)</option>
+                                    <option value="D180">D180 (Last 180 Days)</option>
+                                </select>
+                            </div>
+                            <label class="perm-check" for="graph-purpose">
+                                <input id="graph-purpose" type="checkbox" @bind="_graphIncludeUserPurpose" />
+                                <span>Query <code>mailboxSettings/userPurpose</code> to classify Shared / Room / User mailboxes</span>
+                            </label>
+                        </div>
+                    </fieldset>
+                </article>
+
+                <article class="card">
+                    <fieldset class="config-fieldset">
+                        <legend>Exchange Online PowerShell Auth</legend>
+                        <div class="form-grid">
+                            <div class="field">
+                                <label for="exo-auth-mode">Authentication Mode</label>
+                                <select id="exo-auth-mode" class="input" @bind="_exo.AuthenticationMode">
+                                    <option value="Certificate">Certificate (App-Only Unattended)</option>
+                                    <option value="Delegated">Delegated (Interactive UPN)</option>
+                                </select>
+                            </div>
+                            <div class="field">
+                                <label for="exo-org">Organization Domain</label>
+                                <input id="exo-org" class="input mono" @bind="_exo.Organization"
+                                       autocorrect="off" autocapitalize="none" spellcheck="false"
+                                       placeholder="contoso.onmicrosoft.com" />
+                            </div>
+                            <div class="field">
+                                <label for="exo-appid">Entra App ID (Certificate Mode)</label>
+                                <input id="exo-appid" class="input mono" @bind="_exo.AppId"
+                                       autocorrect="off" autocapitalize="none" spellcheck="false"
+                                       placeholder="00000000-0000-0000-0000-000000000000" />
+                            </div>
+                            <div class="field">
+                                <label for="exo-thumb">Certificate Thumbprint</label>
+                                <input id="exo-thumb" class="input mono" @bind="_exo.CertificateThumbprint"
+                                       autocorrect="off" autocapitalize="none" spellcheck="false"
+                                       placeholder="40-char SHA-1 thumbprint" />
+                            </div>
+                            <div class="field">
+                                <label for="exo-upn">User Principal Name (Delegated Mode)</label>
+                                <input id="exo-upn" type="email" class="input mono" @bind="_exo.UserPrincipalName"
+                                       autocorrect="off" autocapitalize="none" spellcheck="false"
+                                       placeholder="admin@contoso.com" />
+                            </div>
+                            <div class="field">
+                                <label for="exo-timeout">Collector Timeout (Seconds)</label>
+                                <input id="exo-timeout" type="number" min="10" max="7200" class="input" @bind="_exo.TimeoutSeconds" />
+                            </div>
+                        </div>
+                    </fieldset>
+                </article>
+            </section>
+        }
+        else if (_tab == "paths")
+        {
+            <section class="card">
+                <fieldset class="config-fieldset">
+                    <legend>Storage, Database &amp; Config File Paths</legend>
+                    <div class="grid grid-2">
+                        <div class="field">
+                            <label for="cfg-file-path">Override Config File Path</label>
+                            <input id="cfg-file-path" class="input mono" @bind="_configFilePath"
+                                   autocorrect="off" autocapitalize="none" spellcheck="false"
+                                   placeholder="mailbox-dashboard.config.json" />
+                            <span class="muted" style="font-size:11.5px;">Resolved: <code>@_loaded?.ResolvedConfigFilePath</code></span>
+                        </div>
+                        <div class="field">
+                            <label for="storage-mode">Storage Provider Mode</label>
+                            <select id="storage-mode" class="input" @bind="_storageMode">
+                                <option value="Auto">Auto (PostgreSQL if Aspire configured, else SQLite)</option>
+                                <option value="Sqlite">SQLite (Local Single-File Database)</option>
+                                <option value="Postgres">PostgreSQL (Aspire / External)</option>
+                            </select>
+                        </div>
+                        <div class="field">
+                            <label for="sqlite-path">SQLite Database Path</label>
+                            <input id="sqlite-path" class="input mono" @bind="_sqlitePath"
+                                   autocorrect="off" autocapitalize="none" spellcheck="false"
+                                   placeholder="data/mailbox-dashboard.db" />
+                        </div>
+                        <div class="field">
+                            <label for="graph-cert-path">Graph Certificate File Path (.pfx / .pem)</label>
+                            <input id="graph-cert-path" class="input mono" @bind="_graphCertificatePath"
+                                   autocorrect="off" autocapitalize="none" spellcheck="false"
+                                   placeholder="certs/graph-collector.pfx" />
+                        </div>
+                        <div class="field">
+                            <label for="graph-csv-path">Graph Mailbox Mapping CSV Path</label>
+                            <input id="graph-csv-path" class="input mono" @bind="_graphMappingCsvPath"
+                                   autocorrect="off" autocapitalize="none" spellcheck="false"
+                                   placeholder="config/graph-mailbox-mapping.csv" />
+                        </div>
+                        <div class="field">
+                            <label for="exo-pwsh">PowerShell Executable Path</label>
+                            <input id="exo-pwsh" class="input mono" @bind="_exo.PowerShellExecutable"
+                                   autocorrect="off" autocapitalize="none" spellcheck="false"
+                                   placeholder="pwsh" />
+                        </div>
+                        <div class="field">
+                            <label for="exo-script-path">EXO Collector Script Path (.ps1)</label>
+                            <input id="exo-script-path" class="input mono" @bind="_exo.CollectorScriptPath"
+                                   autocorrect="off" autocapitalize="none" spellcheck="false"
+                                   placeholder="scripts/Collect-ExchangeMailboxes.ps1" />
+                        </div>
+                        <div class="field">
+                            <label for="exo-csv-path">EXO Mailboxes Input CSV Path (Optional Scope)</label>
+                            <input id="exo-csv-path" class="input mono" @bind="_exo.MailboxesCsvPath"
+                                   autocorrect="off" autocapitalize="none" spellcheck="false"
+                                   placeholder="config/target-mailboxes.csv" />
+                        </div>
+                    </div>
+                </fieldset>
+            </section>
+        }
+        else if (_tab == "thresholds")
+        {
+            <section class="grid grid-2">
+                <article class="card">
+                    <fieldset class="config-fieldset">
+                        <legend>Quota Thresholds &amp; Collection Schedule</legend>
+                        <div class="form-grid">
+                            <div class="grid grid-2">
+                                <div class="field">
+                                    <label for="warn-pct">Warning Threshold (%)</label>
+                                    <input id="warn-pct" type="number" step="0.5" min="1" max="99" class="input" @bind="_thresholds.WarningPercent" />
+                                </div>
+                                <div class="field">
+                                    <label for="crit-pct">Critical Threshold (%)</label>
+                                    <input id="crit-pct" type="number" step="0.5" min="2" max="200" class="input" @bind="_thresholds.CriticalPercent" />
+                                </div>
+                            </div>
+                            <div class="grid grid-2">
+                                <div class="field">
+                                    <label for="stale-mins">Stale Data Warning (Minutes)</label>
+                                    <input id="stale-mins" type="number" min="1" class="input" @bind="_monitoring.StaleAfterMinutes" />
+                                </div>
+                                <div class="field">
+                                    <label for="col-interval">Scheduled Interval (Minutes)</label>
+                                    <input id="col-interval" type="number" min="1" class="input" @bind="_collection.IntervalMinutes" />
+                                </div>
+                            </div>
+                            <div class="field">
+                                <label for="col-default">Default Active Collector</label>
+                                <select id="col-default" class="input" @bind="_collection.DefaultCollector">
+                                    <option value="Demo">Demo (Synthetic Generator)</option>
+                                    <option value="MicrosoftGraph">MicrosoftGraph</option>
+                                    <option value="ExchangeOnlinePowerShell">ExchangeOnlinePowerShell</option>
+                                </select>
+                            </div>
+                            <div class="field">
+                                <label for="col-max-hist">Max History Samples per Mailbox</label>
+                                <input id="col-max-hist" type="number" min="1" max="3650" class="input" @bind="_collection.MaxHistorySamples" />
+                            </div>
+                            <label class="perm-check" for="col-sched">
+                                <input id="col-sched" type="checkbox" @bind="_collection.EnableScheduledCollection" />
+                                <span>Enable background scheduled collection</span>
+                            </label>
+                            <label class="perm-check" for="col-seed">
+                                <input id="col-seed" type="checkbox" @bind="_collection.SeedDemoDataOnStartup" />
+                                <span>Seed synthetic demo data on startup if database is empty</span>
+                            </label>
+                        </div>
+                    </fieldset>
+                </article>
+
+                <article class="card">
+                    <fieldset class="config-fieldset">
+                        <legend>Alert Notifications &amp; Demo Generator</legend>
+                        <div class="form-grid">
+                            <label class="perm-check" for="notif-enabled">
+                                <input id="notif-enabled" type="checkbox" @bind="_notifications.Enabled" />
+                                <span>Enable threshold transition email alerts via Microsoft Graph</span>
+                            </label>
+                            <div class="field">
+                                <label for="notif-sender">Sender Mailbox (SMTP)</label>
+                                <input id="notif-sender" type="email" class="input mono" @bind="_notifications.SenderMailbox"
+                                       autocorrect="off" autocapitalize="none" spellcheck="false"
+                                       placeholder="alerts@contoso.com" />
+                            </div>
+                            <div class="field">
+                                <label for="notif-recips">Alert Recipients (comma-separated SMTPs)</label>
+                                <input id="notif-recips" class="input mono" @bind="_recipientsCsv"
+                                       autocorrect="off" autocapitalize="none" spellcheck="false"
+                                       placeholder="ops@contoso.com, exchange-admins@contoso.com" />
+                            </div>
+                            <hr style="border:0; border-top:1px solid var(--border); margin:6px 0;" />
+                            <div class="grid grid-2">
+                                <div class="field">
+                                    <label for="demo-count">Demo Mailbox Count</label>
+                                    <input id="demo-count" type="number" min="5" max="2000" class="input" @bind="_collection.DemoMailboxCount" />
+                                </div>
+                                <div class="field">
+                                    <label for="demo-days">Demo History Days</label>
+                                    <input id="demo-days" type="number" min="1" max="365" class="input" @bind="_collection.DemoHistoryDays" />
+                                </div>
+                            </div>
+                            <div class="grid grid-2">
+                                <div class="field">
+                                    <label for="demo-domain">Demo Primary Domain</label>
+                                    <input id="demo-domain" class="input mono" @bind="_collection.DemoDomain" />
+                                </div>
+                                <div class="field">
+                                    <label for="demo-seed">Demo Deterministic Seed</label>
+                                    <input id="demo-seed" type="number" class="input mono" @bind="_collection.DemoSeed" />
+                                </div>
+                            </div>
+                        </div>
+                    </fieldset>
+                </article>
+            </section>
+        }
+
+        <section class="card config-save-bar">
+            <div class="muted" style="font-size:12.5px;">
+                Changes are saved to <code class="mono">@_configFilePath</code> and applied live to the running dashboard.
+            </div>
+            <div class="filter-row">
+                <a href="" class="btn btn-sm">View Dashboard</a>
+                <button type="submit" class="btn btn-primary" disabled="@_saving">
+                    @(_saving ? "Saving..." : "Save Configuration")
+                </button>
+            </div>
+        </section>
+    </form>
+}
+
+@code {
+    private string _tab = "visualizations";
+    private bool _loading = true;
+    private bool _saving;
+    private string? _statusMessage;
+    private bool _statusIsError;
+
+    private AppConfigurationDto? _loaded;
+    private RawConfigFileDto? _rawFile;
+    private string _rawJson = string.Empty;
+
+    private string _configFilePath = "mailbox-dashboard.config.json";
+    private string _storageMode = "Auto";
+    private string _sqlitePath = "data/mailbox-dashboard.db";
+    private ThresholdOptions _thresholds = new();
+    private MonitoringOptions _monitoring = new();
+    private CollectionOptions _collection = new();
+    private ExchangeOnlineOptions _exo = new();
+    private NotificationOptions _notifications = new();
+    private DashboardVisualizationOptions _viz = new();
+
+    private string _graphTenantId = string.Empty;
+    private string _graphClientId = string.Empty;
+    private string _graphNewClientSecret = string.Empty;
+    private bool _graphClearClientSecret;
+    private bool _showClientSecret;
+    private string _graphCertificatePath = string.Empty;
+    private string _graphNewCertPassword = string.Empty;
+    private bool _graphClearCertPassword;
+    private bool _showCertPassword;
+    private string _graphMappingCsvPath = string.Empty;
+    private string _graphUsagePeriod = "D7";
+    private bool _graphIncludeUserPurpose = true;
+    private string _recipientsCsv = string.Empty;
+
+    protected override async Task OnInitializedAsync() => await LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        _loading = true;
+        _statusMessage = null;
+        try
+        {
+            var cfg = await Api.GetConfigurationAsync();
+            ApplyLoadedConfig(cfg);
+            UiState.SetVisualizations(cfg.Visualizations);
+        }
+        catch (Exception ex)
+        {
+            _statusIsError = true;
+            _statusMessage = $"Failed to load configuration: {ex.Message}";
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    private void ApplyLoadedConfig(AppConfigurationDto cfg)
+    {
+        _loaded = cfg;
+        _configFilePath = cfg.ConfigFilePath;
+        _storageMode = cfg.StorageMode;
+        _sqlitePath = cfg.SqlitePath;
+        _thresholds = new ThresholdOptions
+        {
+            WarningPercent = cfg.Thresholds.WarningPercent,
+            CriticalPercent = cfg.Thresholds.CriticalPercent
+        };
+        _monitoring = new MonitoringOptions { StaleAfterMinutes = cfg.Monitoring.StaleAfterMinutes };
+        _collection = new CollectionOptions
+        {
+            DefaultCollector = cfg.Collection.DefaultCollector,
+            SeedDemoDataOnStartup = cfg.Collection.SeedDemoDataOnStartup,
+            EnableScheduledCollection = cfg.Collection.EnableScheduledCollection,
+            IntervalMinutes = cfg.Collection.IntervalMinutes,
+            MaxHistorySamples = cfg.Collection.MaxHistorySamples,
+            DemoMailboxCount = cfg.Collection.DemoMailboxCount,
+            DemoHistoryDays = cfg.Collection.DemoHistoryDays,
+            DemoDomain = cfg.Collection.DemoDomain,
+            DemoSeed = cfg.Collection.DemoSeed
+        };
+        _graphTenantId = cfg.Graph.TenantId;
+        _graphClientId = cfg.Graph.ClientId;
+        _graphNewClientSecret = string.Empty;
+        _graphClearClientSecret = false;
+        _graphCertificatePath = cfg.Graph.CertificatePath;
+        _graphNewCertPassword = string.Empty;
+        _graphClearCertPassword = false;
+        _graphMappingCsvPath = cfg.Graph.MappingCsvPath;
+        _graphUsagePeriod = cfg.Graph.UsagePeriod;
+        _graphIncludeUserPurpose = cfg.Graph.IncludeUserPurpose;
+
+        _exo = new ExchangeOnlineOptions
+        {
+            Organization = cfg.ExchangeOnline.Organization,
+            AppId = cfg.ExchangeOnline.AppId,
+            CertificateThumbprint = cfg.ExchangeOnline.CertificateThumbprint,
+            UserPrincipalName = cfg.ExchangeOnline.UserPrincipalName,
+            AuthenticationMode = cfg.ExchangeOnline.AuthenticationMode,
+            PowerShellExecutable = cfg.ExchangeOnline.PowerShellExecutable,
+            CollectorScriptPath = cfg.ExchangeOnline.CollectorScriptPath,
+            MailboxesCsvPath = cfg.ExchangeOnline.MailboxesCsvPath,
+            TimeoutSeconds = cfg.ExchangeOnline.TimeoutSeconds
+        };
+
+        _notifications = new NotificationOptions
+        {
+            Enabled = cfg.Notifications.Enabled,
+            SenderMailbox = cfg.Notifications.SenderMailbox,
+            Recipients = [.. cfg.Notifications.Recipients]
+        };
+        _recipientsCsv = string.Join(", ", cfg.Notifications.Recipients);
+
+        _viz = new DashboardVisualizationOptions
+        {
+            LayoutPreset = cfg.Visualizations.LayoutPreset,
+            TenantDisplayName = cfg.Visualizations.TenantDisplayName,
+            KpiStripStyle = cfg.Visualizations.KpiStripStyle,
+            HealthChartType = cfg.Visualizations.HealthChartType,
+            StorageTrendChartType = cfg.Visualizations.StorageTrendChartType,
+            SecondaryTrendChartType = cfg.Visualizations.SecondaryTrendChartType,
+            QuotaChartType = cfg.Visualizations.QuotaChartType,
+            TopConsumersChartType = cfg.Visualizations.TopConsumersChartType,
+            ActivityChartType = cfg.Visualizations.ActivityChartType,
+            DefaultPermissionsView = cfg.Visualizations.DefaultPermissionsView,
+            ShowMailboxTableOnOverview = cfg.Visualizations.ShowMailboxTableOnOverview
+        };
+    }
+
+    private void ApplyPreset(string preset)
+    {
+        _viz.LayoutPreset = preset;
+        if (preset == "Executive")
+        {
+            _viz.KpiStripStyle = "Executive6";
+            _viz.HealthChartType = "Donut";
+            _viz.StorageTrendChartType = "AreaLine";
+            _viz.SecondaryTrendChartType = "GroupedBars";
+            _viz.QuotaChartType = "HorizontalBars";
+            _viz.TopConsumersChartType = "RankedTable";
+            _viz.ActivityChartType = "ExecutivePanel";
+        }
+        else if (preset == "Neon")
+        {
+            _viz.KpiStripStyle = "Neon4";
+            _viz.HealthChartType = "ConcentricRings";
+            _viz.StorageTrendChartType = "AreaLine";
+            _viz.SecondaryTrendChartType = "Hidden";
+            _viz.QuotaChartType = "QuotaTube";
+            _viz.TopConsumersChartType = "HexCluster";
+            _viz.ActivityChartType = "SankeyAndWheel";
+        }
+    }
+
+    private void MarkCustomPreset()
+    {
+        _viz.LayoutPreset = "Custom";
+    }
+
+    private async Task SaveAsync()
+    {
+        _saving = true;
+        _statusMessage = null;
+        _statusIsError = false;
+        try
+        {
+            _notifications.Recipients = _recipientsCsv
+                .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .ToList();
+
+            var req = new UpdateConfigurationRequest(
+                ConfigFilePath: _configFilePath,
+                StorageMode: _storageMode,
+                SqlitePath: _sqlitePath,
+                Thresholds: _thresholds,
+                Monitoring: _monitoring,
+                Collection: _collection,
+                GraphTenantId: _graphTenantId,
+                GraphClientId: _graphClientId,
+                GraphNewClientSecret: _graphNewClientSecret,
+                GraphClearClientSecret: _graphClearClientSecret,
+                GraphCertificatePath: _graphCertificatePath,
+                GraphNewCertificatePassword: _graphNewCertPassword,
+                GraphClearCertificatePassword: _graphClearCertPassword,
+                GraphMappingCsvPath: _graphMappingCsvPath,
+                GraphUsagePeriod: _graphUsagePeriod,
+                GraphIncludeUserPurpose: _graphIncludeUserPurpose,
+                ExchangeOnline: _exo,
+                Notifications: _notifications,
+                Visualizations: _viz);
+
+            var updated = await Api.UpdateConfigurationAsync(req);
+            ApplyLoadedConfig(updated);
+            UiState.SetVisualizations(updated.Visualizations);
+            _statusMessage = $"Saved to {updated.ResolvedConfigFilePath} and applied live.";
+        }
+        catch (Exception ex)
+        {
+            _statusIsError = true;
+            _statusMessage = ex.Message;
+        }
+        finally
+        {
+            _saving = false;
+        }
+    }
+
+    private async Task OpenRawTabAsync()
+    {
+        _tab = "raw";
+        _statusMessage = null;
+        try
+        {
+            _rawFile = await Api.GetRawConfigFileAsync();
+            _rawJson = _rawFile.JsonContent;
+        }
+        catch (Exception ex)
+        {
+            _statusIsError = true;
+            _statusMessage = $"Unable to read raw config file: {ex.Message}";
+        }
+    }
+
+    private async Task SaveRawJsonAsync()
+    {
+        _saving = true;
+        _statusMessage = null;
+        _statusIsError = false;
+        try
+        {
+            var updated = await Api.SaveRawConfigFileAsync(_rawJson);
+            ApplyLoadedConfig(updated);
+            UiState.SetVisualizations(updated.Visualizations);
+            _rawFile = await Api.GetRawConfigFileAsync();
+            _rawJson = _rawFile.JsonContent;
+            _statusMessage = $"Validated and saved JSON config to {updated.ResolvedConfigFilePath}.";
+        }
+        catch (Exception ex)
+        {
+            _statusIsError = true;
+            _statusMessage = ex.Message;
+        }
+        finally
+        {
+            _saving = false;
+        }
+    }
+
+    private Task DownloadRawJsonAsync()
+        => JS.InvokeVoidAsync("mailboxDashboard.downloadTextFile", "mailbox-dashboard.config.json", "application/json;charset=utf-8", _rawJson).AsTask();
+}

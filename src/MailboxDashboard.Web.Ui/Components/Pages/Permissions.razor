@@ -217,8 +217,11 @@
 
     private void ApplyViewFromQuery()
     {
-        if (string.IsNullOrWhiteSpace(ViewQuery)) return;
-        _view = ViewQuery.ToLowerInvariant() switch
+        var desired = string.IsNullOrWhiteSpace(ViewQuery)
+            ? UiState.Visualizations.DefaultPermissionsView
+            : ViewQuery;
+
+        _view = (desired ?? "mindmap").ToLowerInvariant() switch
         {
             "circular" or "ring" => "circular",
             "simple" or "cards" => "simple",

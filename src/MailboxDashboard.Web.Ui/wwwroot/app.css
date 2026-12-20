@@ -449,13 +449,120 @@ textarea.input { height: auto; padding: 10px 12px; min-height: 110px; font-famil
     .grid-analytics-main, .grid-analytics-bottom { grid-template-columns: 1fr; }
 }
 
+/* ── Executive M365 Dashboard Layout & Visualizations ───────── */
+.sidebar-meta { display: grid; gap: 1px; font-size: 11.5px; color: var(--text-2); }
+.grid-kpi-6 { display: grid; gap: 14px; grid-template-columns: repeat(6, minmax(0, 1fr)); }
+.exec-kpi {
+    position: relative; overflow: hidden; padding: 14px 16px;
+    background: linear-gradient(155deg, color-mix(in srgb, var(--kpi-accent, var(--primary)) 12%, var(--surface)), var(--surface));
+    border-color: color-mix(in srgb, var(--kpi-accent, var(--primary)) 34%, var(--border));
+}
+.exec-kpi-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.exec-kpi-tag {
+    font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em;
+    color: var(--kpi-accent, var(--primary)); opacity: 0.9;
+}
+.exec-kpi-val {
+    font-family: var(--font-display); font-size: 25px; font-weight: 800; line-height: 1.15;
+    margin: 7px 0 4px; letter-spacing: -0.02em;
+}
+.exec-kpi-val small { font-size: 13px; font-weight: 600; color: var(--text-2); }
+.exec-kpi-delta { font-size: 11.5px; font-weight: 600; color: var(--text-2); }
+.exec-kpi-delta.ok { color: var(--ok); }
+.exec-kpi-delta.warn { color: var(--warn); }
+.exec-kpi-delta.crit { color: var(--crit); }
+.exec-kpi-delta.info { color: var(--text-2); }
+
+.chart-legend-top {
+    display: flex; align-items: center; justify-content: flex-end; gap: 14px;
+    margin-bottom: 6px; font-size: 11.5px; color: var(--text-2);
+}
+.chart-legend-top span { display: inline-flex; align-items: center; gap: 6px; }
+.chart-legend-top i { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
+
+.ranked-table { display: grid; gap: 6px; }
+.ranked-head {
+    display: grid; grid-template-columns: minmax(0, 1.4fr) 74px minmax(0, 1.1fr); gap: 10px;
+    font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.07em;
+    color: var(--text-3); padding: 0 8px 6px; border-bottom: 1px solid var(--border);
+}
+.ranked-row {
+    display: grid; grid-template-columns: minmax(0, 1.4fr) 74px minmax(0, 1.1fr); gap: 10px;
+    align-items: center; padding: 7px 8px; border-radius: 10px; color: var(--text);
+    background: var(--surface-2); border: 1px solid transparent; transition: border-color 0.15s;
+}
+.ranked-row:hover { border-color: var(--primary); text-decoration: none; }
+.ranked-name { min-width: 0; display: flex; flex-direction: column; }
+.ranked-name strong, .ranked-name span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ranked-name strong { font-size: 12.5px; }
+.ranked-name span { font-size: 11px; }
+.ranked-bar-cell { display: flex; align-items: center; gap: 8px; }
+
+.exec-threat-grid { display: grid; grid-template-columns: minmax(0, 1fr) 124px; gap: 14px; align-items: center; }
+.exec-stat-list { display: grid; gap: 8px; }
+.exec-stat-row {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    font-size: 12.5px; padding: 5px 8px; border-radius: 8px; background: var(--surface-2);
+}
+.exec-stat-row .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; margin-right: 6px; }
+.exec-radial { display: grid; place-items: center; }
+.exec-service-list { display: grid; gap: 8px; }
+.exec-service-row {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    padding: 8px 10px; border-radius: 10px; background: var(--surface-2); border: 1px solid var(--border);
+    font-size: 12.5px;
+}
+
+/* ── Configuration Page ────────────────────────────────────── */
+.config-tabs { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.config-fieldset {
+    border: 1px solid var(--border); border-radius: var(--radius-sm);
+    padding: 16px; margin: 0; background: color-mix(in srgb, var(--surface-2) 65%, transparent);
+}
+.config-fieldset legend {
+    font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em;
+    color: var(--primary-2); padding: 0 8px;
+}
+.preset-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+.preset-card {
+    display: grid; gap: 8px; padding: 15px; border-radius: var(--radius-sm);
+    background: var(--surface-2); border: 2px solid var(--border);
+    text-align: left; cursor: pointer; transition: border-color 0.15s, box-shadow 0.15s;
+}
+.preset-card:hover { border-color: var(--primary); }
+.preset-card.active {
+    border-color: var(--primary);
+    background: color-mix(in srgb, var(--primary) 10%, var(--surface-2));
+    box-shadow: 0 0 0 3px var(--primary-soft);
+}
+.preset-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.preset-card p { margin: 0; font-size: 12px; line-height: 1.45; }
+.input-with-action { display: flex; align-items: center; gap: 8px; }
+.input-with-action .input { flex: 1; min-width: 0; }
+.config-save-bar {
+    display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap;
+    position: sticky; bottom: 12px; z-index: 15;
+    border-color: color-mix(in srgb, var(--primary) 45%, var(--border));
+}
+
+/* ── Draggable Mind Map Nodes ──────────────────────────────── */
+.mm-draggable { cursor: grab; }
+.mm-draggable.is-node-dragging { cursor: grabbing; opacity: 0.96; }
+.mm-draggable.is-node-dragging rect { stroke-width: 3 !important; filter: drop-shadow(0 8px 18px rgba(0, 0, 0, 0.45)); }
+input:focus-visible, select:focus-visible, textarea:focus-visible, button:focus-visible, a:focus-visible {
+    outline: 2px solid var(--primary-2); outline-offset: 2px;
+}
+
 /* ── Responsive ────────────────────────────────────────────── */
+@media (max-width: 1400px) {
+    .grid-kpi-6 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
 @media (max-width: 1120px) {
-    .grid-kpi { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .grid-kpi, .preset-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .grid-wide, .grid-3 { grid-template-columns: 1fr; }
 }
 @media (max-width: 820px) {
     .shell { grid-template-columns: 1fr; }
     .sidebar { position: static; height: auto; border-right: 0; border-bottom: 1px solid var(--border); }
-    .grid-2, .quick-grid { grid-template-columns: 1fr; }
+    .grid-2, .quick-grid, .grid-kpi-6, .preset-grid { grid-template-columns: 1fr; }
 }

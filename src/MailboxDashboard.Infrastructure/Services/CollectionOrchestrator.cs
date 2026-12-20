@@ -17,7 +17,7 @@ public sealed class CollectionOrchestrator(
     IEnumerable<IMailboxCollector> collectors,
     AlertNotificationService alertService,
     IDistributedCache cache,
-    IOptions<MailboxDashboardOptions> options,
+    IOptionsSnapshot<MailboxDashboardOptions> options,
     ILogger<CollectionOrchestrator> logger)
 {
     public const string CacheVersionKey = "mailbox-dashboard:cache-version";

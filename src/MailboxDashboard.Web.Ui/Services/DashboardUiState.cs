@@ -1,4 +1,5 @@
 using MailboxDashboard.Core.Models;
+using MailboxDashboard.Core.Options;
 
 namespace MailboxDashboard.Web.Ui.Services;
 
@@ -17,7 +18,7 @@ public sealed class DashboardUiState
 {
     public static IReadOnlyList<ThemeDefinition> Themes { get; } =
     [
-        new("dark", "Aspire Midnight", "dark", "#0b1020", "#121a2e", "#0f1628", "#e6ebf5", "#818cf8", "#38bdf8"),
+        new("dark", "M365 Executive Dark", "dark", "#090f1d", "#111b2e", "#0c1424", "#eef4ff", "#2f81f7", "#22d3ee"),
         new("light", "ECC | Graphite Blue", "light", "#f3f5fb", "#ffffff", "#f7f8fc", "#0f172a", "#4f46e5", "#0ea5e9"),
         new("tokyo-night", "Tokyo Night", "dark", "#1a1b26", "#24283b", "#16161e", "#c0caf5", "#7aa2f7", "#7dcfff"),
         new("rose-noir", "ECC | Rose Noir Atelier", "dark", "#0d1216", "#151d24", "#080c0e", "#f5c3d6", "#fe007f", "#b17ade"),
@@ -31,14 +32,21 @@ public sealed class DashboardUiState
     public string Density { get; private set; } = "comfortable";
     public IReadOnlyList<ScopeDefinition> Scopes { get; private set; } = [];
     public CollectionHealthDto? CollectionHealth { get; private set; }
+    public DashboardVisualizationOptions Visualizations { get; private set; } = new();
 
-    /// <summary>Fires for shell/chrome updates (theme, density, scopes list, collection health, or filters).</summary>
+    /// <summary>Fires for shell/chrome updates (theme, density, scopes list, collection health, visualizations, or filters).</summary>
     public event Action? OnChange;
 
     /// <summary>Fires only when active data filters (ActiveScopeId or SearchQuery) change.</summary>
     public event Action? OnFilterChanged;
 
     public string ActiveScopeName => Scopes.FirstOrDefault(s => s.Id == ActiveScopeId)?.Name ?? "All Mailboxes";
+
+    public void SetVisualizations(DashboardVisualizationOptions visualizations)
+    {
+        Visualizations = visualizations ?? new DashboardVisualizationOptions();
+        OnChange?.Invoke();
+    }
 
     public void SetScopes(IReadOnlyList<ScopeDefinition> scopes)
     {

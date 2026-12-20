@@ -32,18 +32,123 @@ window.mailboxDashboard = {
         return false;
     },
 
-    /* ── Interactive Mind Map Pan / Zoom / Export ───────────────────────── */
+    /* ── Interactive Mind Map Pan / Zoom / Draggable Nodes / Export ─────── */
     _mindMaps: {},
 
-    initMindMap: function (viewportId) {
+    _layoutStorageKey: function (layoutKey) {
+        return "mailboxAspireMindMapLayout::" + (layoutKey || "default");
+    },
+
+    _loadNodeOffsets: function (layoutKey) {
+        try {
+            const raw = localStorage.getItem(this._layoutStorageKey(layoutKey));
+            if (!raw) return {};
+            const parsed = JSON.parse(raw);
+            return parsed && typeof parsed === "object" ? parsed : {};
+        } catch {
+            return {};
+        }
+    },
+
+    _saveNodeOffsets: function (layoutKey, offsets) {
+        try {
+            localStorage.setItem(this._layoutStorageKey(layoutKey), JSON.stringify(offsets || {}));
+        } catch {}
+    },
+
+    _getNodeBox: function (svg, nodeId, offsets) {
+        const el = svg.querySelector(`.mm-draggable[data-node-id="${CSS.escape(nodeId)}"]`);
+        if (!el) return null;
+        const bx = parseFloat(el.getAttribute("data-base-x") || "0");
+        const by = parseFloat(el.getAttribute("data-base-y") || "0");
+        const w = parseFloat(el.getAttribute("data-node-w") || "0");
+        const h = parseFloat(el.getAttribute("data-node-h") || "0");
+        const off = offsets[nodeId] || { dx: 0, dy: 0 };
+        const x = bx + (off.dx || 0);
+        const y = by + (off.dy || 0);
+        return { x, y, w, h, cx: x + w / 2, cy: y + h / 2 };
+    },
+
+    _rerouteEdges: function (svg, offsets) {
+        if (!svg) return;
+        const edges = svg.querySelectorAll("path[data-from-node][data-to-node]");
+        for (const edge of edges) {
+            const fromId = edge.getAttribute("data-from-node");
+            const toId = edge.getAttribute("data-to-node");
+            const fromBox = this._getNodeBox(svg, fromId, offsets);
+            const toBox = this._getNodeBox(svg, toId, offsets);
+            if (!fromBox || !toBox) continue;
+
+            const toIsRight = toBox.cx >= fromBox.cx;
+            const sx = toIsRight ? (fromBox.x + fromBox.w) : fromBox.x;
+            const sy = fromBox.cy;
+            const ex = toIsRight ? toBox.x : (toBox.x + toBox.w);
+            const ey = toBox.cy;
+
+            const dx = Math.abs(ex - sx);
+            const curve = Math.max(42, dx * 0.48);
+            const c1x = toIsRight ? (sx + curve) : (sx - curve);
+            const c2x = toIsRight ? (ex - curve) : (ex + curve);
+
+            edge.setAttribute("d", `M ${sx.toFixed(1)} ${sy.toFixed(1)} C ${c1x.toFixed(1)} ${sy.toFixed(1)}, ${c2x.toFixed(1)} ${ey.toFixed(1)}, ${ex.toFixed(1)} ${ey.toFixed(1)}`);
+
+            const pill = svg.querySelector(`g[data-pill-from="${CSS.escape(fromId)}"][data-pill-to="${CSS.escape(toId)}"]`);
+            if (pill) {
+                const baseMx = parseFloat(pill.getAttribute("data-pill-mx") || "0");
+                const baseMy = parseFloat(pill.getAttribute("data-pill-my") || "0");
+                const mx = (sx + ex) / 2;
+                const my = (sy + ey) / 2;
+                pill.setAttribute("transform", `translate(${(mx - baseMx).toFixed(1)}, ${(my - baseMy).toFixed(1)})`);
+            }
+        }
+    },
+
+    _applyAllNodeOffsets: function (svg, offsets) {
+        if (!svg) return;
+        const nodes = svg.querySelectorAll(".mm-draggable[data-node-id]");
+        for (const node of nodes) {
+            const id = node.getAttribute("data-node-id");
+            const off = offsets[id];
+            if (off && (off.dx || off.dy)) {
+                node.setAttribute("transform", `translate(${off.dx.toFixed(1)}, ${off.dy.toFixed(1)})`);
+            } else {
+                node.removeAttribute("transform");
+            }
+        }
+        this._rerouteEdges(svg, offsets);
+    },
+
+    initMindMap: function (viewportId, svgId, layoutKey, snapToGrid) {
         const viewport = document.getElementById(viewportId);
+        const svg = svgId ? document.getElementById(svgId) : viewport?.querySelector("svg");
         if (!viewport) return;
-        if (this._mindMaps[viewportId] && this._mindMaps[viewportId].el === viewport) {
+
+        let state = this._mindMaps[viewportId];
+        if (state && state.el === viewport) {
+            state.svgId = svgId || state.svgId;
+            state.layoutKey = layoutKey || state.layoutKey;
+            state.snapToGrid = !!snapToGrid;
+            state.offsets = this._loadNodeOffsets(state.layoutKey);
             this._applyTransform(viewportId);
+            this._applyAllNodeOffsets(svg, state.offsets);
             return;
         }
 
-        const state = { el: viewport, x: 0, y: 0, scale: 1, dragging: false, startX: 0, startY: 0, moved: false };
+        state = {
+            el: viewport,
+            svgId: svgId || (svg ? svg.id : null),
+            layoutKey: layoutKey || "default",
+            snapToGrid: !!snapToGrid,
+            offsets: this._loadNodeOffsets(layoutKey || "default"),
+            x: 0,
+            y: 0,
+            scale: 1,
+            dragging: false,
+            startX: 0,
+            startY: 0,
+            nodeDrag: null,
+            suppressClickUntil: 0
+        };
         this._mindMaps[viewportId] = state;
 
         viewport.addEventListener("wheel", (e) => {
@@ -60,11 +165,50 @@ window.mailboxDashboard = {
             this._applyTransform(viewportId);
         }, { passive: false });
 
+        // Suppress synthetic click immediately after a node drag so Blazor onclick does not fire
+        viewport.addEventListener("click", (e) => {
+            if (performance.now() < state.suppressClickUntil) {
+                e.stopPropagation();
+                e.preventDefault();
+            }
+        }, true);
+
         viewport.addEventListener("pointerdown", (e) => {
             if (e.button !== 0) return;
-            if (e.target.closest(".mm-node, .mm-expand-btn, button, a")) return;
+            if (e.target.closest("button, a, input, select")) return;
+
+            const nodeEl = e.target.closest(".mm-draggable[data-node-id]");
+            const activeSvg = state.svgId ? document.getElementById(state.svgId) : viewport.querySelector("svg");
+
+            if (nodeEl && activeSvg) {
+                const nodeId = nodeEl.getAttribute("data-node-id");
+                const ctm = activeSvg.getScreenCTM();
+                const invCtm = ctm ? ctm.inverse() : null;
+                const pt = activeSvg.createSVGPoint();
+                pt.x = e.clientX;
+                pt.y = e.clientY;
+                const startSvg = invCtm ? pt.matrixTransform(invCtm) : { x: e.clientX, y: e.clientY };
+                const prev = state.offsets[nodeId] || { dx: 0, dy: 0 };
+
+                state.nodeDrag = {
+                    nodeEl,
+                    nodeId,
+                    svg: activeSvg,
+                    invCtm,
+                    startClientX: e.clientX,
+                    startClientY: e.clientY,
+                    startSvgX: startSvg.x,
+                    startSvgY: startSvg.y,
+                    origDx: prev.dx || 0,
+                    origDy: prev.dy || 0,
+                    moved: false
+                };
+                viewport.setPointerCapture(e.pointerId);
+                return;
+            }
+
+            // Otherwise pan the canvas
             state.dragging = true;
-            state.moved = false;
             state.startX = e.clientX - state.x;
             state.startY = e.clientY - state.y;
             viewport.classList.add("is-dragging");
@@ -72,22 +216,75 @@ window.mailboxDashboard = {
         });
 
         viewport.addEventListener("pointermove", (e) => {
+            if (state.nodeDrag) {
+                const nd = state.nodeDrag;
+                const dist = Math.hypot(e.clientX - nd.startClientX, e.clientY - nd.startClientY);
+                if (!nd.moved && dist < 4) return;
+                if (!nd.moved) {
+                    nd.moved = true;
+                    nd.nodeEl.classList.add("is-node-dragging");
+                }
+
+                const pt = nd.svg.createSVGPoint();
+                pt.x = e.clientX;
+                pt.y = e.clientY;
+                const curSvg = nd.invCtm ? pt.matrixTransform(nd.invCtm) : { x: e.clientX, y: e.clientY };
+                let dx = nd.origDx + (curSvg.x - nd.startSvgX);
+                let dy = nd.origDy + (curSvg.y - nd.startSvgY);
+
+                if (state.snapToGrid) {
+                    dx = Math.round(dx / 16) * 16;
+                    dy = Math.round(dy / 16) * 16;
+                }
+
+                state.offsets[nd.nodeId] = { dx, dy };
+                nd.nodeEl.setAttribute("transform", `translate(${dx.toFixed(1)}, ${dy.toFixed(1)})`);
+                this._rerouteEdges(nd.svg, state.offsets);
+                return;
+            }
+
             if (!state.dragging) return;
             state.x = e.clientX - state.startX;
             state.y = e.clientY - state.startY;
-            state.moved = true;
             this._applyTransform(viewportId);
         });
 
-        const endDrag = (e) => {
+        const endPointer = (e) => {
+            if (state.nodeDrag) {
+                const nd = state.nodeDrag;
+                nd.nodeEl.classList.remove("is-node-dragging");
+                if (nd.moved) {
+                    this._saveNodeOffsets(state.layoutKey, state.offsets);
+                    state.suppressClickUntil = performance.now() + 260;
+                }
+                state.nodeDrag = null;
+                try { viewport.releasePointerCapture(e.pointerId); } catch {}
+                return;
+            }
             if (!state.dragging) return;
             state.dragging = false;
             viewport.classList.remove("is-dragging");
             try { viewport.releasePointerCapture(e.pointerId); } catch {}
         };
-        viewport.addEventListener("pointerup", endDrag);
-        viewport.addEventListener("pointercancel", endDrag);
+        viewport.addEventListener("pointerup", endPointer);
+        viewport.addEventListener("pointercancel", endPointer);
+
         this._applyTransform(viewportId);
+        this._applyAllNodeOffsets(svg, state.offsets);
+    },
+
+    setMindMapSnap: function (viewportId, snapToGrid) {
+        const state = this._mindMaps[viewportId];
+        if (state) state.snapToGrid = !!snapToGrid;
+    },
+
+    resetMindMapNodes: function (viewportId, svgId, layoutKey) {
+        const state = this._mindMaps[viewportId];
+        const key = layoutKey || state?.layoutKey || "default";
+        try { localStorage.removeItem(this._layoutStorageKey(key)); } catch {}
+        if (state) state.offsets = {};
+        const svg = svgId ? document.getElementById(svgId) : state?.el?.querySelector("svg");
+        this._applyAllNodeOffsets(svg, {});
     },
 
     _applyTransform: function (viewportId) {
