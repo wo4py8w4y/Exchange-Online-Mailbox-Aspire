@@ -29,8 +29,10 @@ To remove the service later:
 .\Install-WindowsService.ps1 -Uninstall
 ```
 
-## Configuration (`appsettings.json`)
+## Configuration (`/config` UI & `appsettings.json`)
 
+- **Browser Configuration Page (`/config`)**: Open `http://localhost:5080/config` to configure paths, Microsoft Graph / Exchange Online authentication, quota thresholds, alert emails, raw JSON settings, and dashboard visualization presets (**Executive M365 Operations**, **Neon Analytics**, or **Custom Mix**).
+- **Live Override File**: Settings saved from `/config` are written to `mailbox-dashboard.config.json` in the application directory and reloaded live (restart the service only when changing `StorageMode` or `SqlitePath`).
 - **Database**: Uses SQLite at `data\mailbox-dashboard.db` automatically (zero dependencies). To switch to PostgreSQL and/or Redis, populate `ConnectionStrings:mailboxdb` and `ConnectionStrings:cache` in `appsettings.json`.
 - **Collectors**:
   - Defaults to `Demo` so all dashboards work immediately.
@@ -39,3 +41,4 @@ To remove the service later:
   - Readiness: `GET /health`
   - Liveness: `GET /alive`
   - OpenAPI spec: `GET /openapi/v1.json`
+  - Runtime config API: `GET/PUT /api/v1/config` and `GET/PUT /api/v1/config/raw`
