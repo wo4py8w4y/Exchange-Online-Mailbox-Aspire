@@ -1,0 +1,74 @@
+@using System.Globalization
+
+@{
+    var list = Buckets ?? [];
+    var total = Math.Max(1, list.Sum(b => b.Count));
+    var activeCount = list.Where(b => b.Label.Contains("7") || b.Label.Contains("30")).Sum(b => b.Count);
+    var activePct = total == 0 ? 0 : (activeCount * 100.0 / total);
+
+    // 24 radial spokes x 5 concentric rings (inspired by Image 2 bottom right radar wheel)
+    const int spokes = 24;
+    const int rings = 5;
+    double cx = 92, cy = 92;
+    var bucketColors = new[]
+    {
+        "var(--neon-cyan, var(--ok))",
+        "var(--neon-blue, var(--primary-2))",
+        "var(--neon-violet, var(--primary))",
+        "var(--neon-coral, var(--crit))",
+        "var(--muted)"
+    };
+}
+
+<div style="display:grid; grid-template-columns: 186px 1fr; gap: 16px; align-items:center;">
+    <svg viewBox="0 0 184 184" style="width:184px; height:184px; display:block;" role="img" aria-label="Radial mailbox logon activity wheel">
+        <circle cx="92" cy="92" r="78" fill="none" stroke="var(--grid)" stroke-width="1" />
+        <circle cx="92" cy="92" r="24" fill="var(--surface-2)" stroke="var(--border)" stroke-width="1" />
+
+        @for (var s = 0; s < spokes; s++)
+        {
+            var bucketIdx = Math.Min(list.Count - 1, (s * Math.Max(1, list.Count)) / spokes);
+            var bCount = bucketIdx >= 0 && bucketIdx < list.Count ? list[bucketIdx].Count : 0;
+            var intensity = Math.Min(rings, Math.Max(bCount > 0 ? 1 : 0, (int)Math.Ceiling((bCount / (double)total) * rings * 2.2)));
+            var color = bucketIdx >= 0 && bucketIdx < bucketColors.Length ? bucketColors[bucketIdx] : "var(--muted)";
+            var ang = (s / (double)spokes) * Math.PI * 2 - Math.PI / 2;
+
+            @for (var r = 0; r < rings; r++)
+            {
+                var dist = 32.0 + r * 10.5;
+                var px = cx + dist * Math.Cos(ang);
+                var py = cy + dist * Math.Sin(ang);
+                var lit = r < intensity;
+                <circle cx="@F(px)" cy="@F(py)" r="@(lit ? "3.2" : "2.1")"
+                        fill="@(lit ? color : "var(--grid)")"
+                        fill-opacity="@(lit ? "0.92" : "0.45")" />
+            }
+        }
+
+        <g>
+            <text x="92" y="90" text-anchor="middle" fill="var(--text)" font-size="14" font-weight="800">@($"{activePct:F0}%")</text>
+            <text x="92" y="104" text-anchor="middle" fill="var(--text-3)" font-size="9">active</text>
+        </g>
+    </svg>
+
+    <div style="display:grid; gap:7px;">
+        @for (var i = 0; i < list.Count; i++)
+        {
+            var b = list[i];
+            var col = i < bucketColors.Length ? bucketColors[i] : "var(--muted)";
+            <div style="display:flex; justify-content:space-between; align-items:center; font-size:12px;">
+                <span style="display:inline-flex; align-items:center; gap:7px;">
+                    <span style="width:8px; height:8px; border-radius:50%; background:@col; display:inline-block;"></span>
+                    @b.Label
+                </span>
+                <strong class="mono">@b.Count</strong>
+            </div>
+        }
+    </div>
+</div>
+
+@code {
+    [Parameter] public IReadOnlyList<BucketCountDto>? Buckets { get; set; }
+
+    private static string F(double v) => v.ToString("F1", CultureInfo.InvariantCulture);
+}

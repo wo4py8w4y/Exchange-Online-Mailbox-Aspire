@@ -13,6 +13,10 @@
             <p>Full Access, Send As, and Send on Behalf rights — switch between interactive Mind Map, simple non-interactive cards, or flat table</p>
         </div>
         <div class="filter-row">
+            <a href="permissions?view=circular"
+               class="chip-btn @(_view == "circular" ? "active" : "")"
+               @onclick='() => _view = "circular"'
+               @onclick:preventDefault="true">Circular Ring</a>
             <a href="permissions?view=mindmap"
                class="chip-btn @(_view == "mindmap" ? "active" : "")"
                @onclick='() => _view = "mindmap"'
@@ -66,7 +70,11 @@
         </div>
     </div>
 
-    @if (_view == "mindmap")
+    @if (_view == "circular")
+    {
+        <DynamicCircularHierarchy Permissions="filtered" />
+    }
+    else if (_view == "mindmap")
     {
         <PermissionMindMap Permissions="filtered" />
     }
@@ -212,6 +220,7 @@
         if (string.IsNullOrWhiteSpace(ViewQuery)) return;
         _view = ViewQuery.ToLowerInvariant() switch
         {
+            "circular" or "ring" => "circular",
             "simple" or "cards" => "simple",
             "table" => "table",
             _ => "mindmap"

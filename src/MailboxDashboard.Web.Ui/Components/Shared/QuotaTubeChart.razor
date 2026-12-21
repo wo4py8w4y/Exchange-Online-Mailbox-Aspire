@@ -1,0 +1,47 @@
+@using System.Globalization
+
+@{
+    var buckets = QuotaDistribution ?? [];
+    int lowCount = buckets.Where(b => b.Label.StartsWith("0-") || b.Label == "Unlimited").Sum(b => b.Count);
+    int midCount = buckets.Where(b => b.Label.StartsWith("50-") || b.Label.StartsWith("75-")).Sum(b => b.Count);
+    int highCount = buckets.Where(b => !b.Label.StartsWith("0-") && !b.Label.StartsWith("50-") && !b.Label.StartsWith("75-") && b.Label != "Unlimited").Sum(b => b.Count);
+    int total = Math.Max(1, lowCount + midCount + highCount);
+
+    double highH = Math.Max(highCount > 0 ? 18 : 0, (highCount * 170.0) / total);
+    double midH = Math.Max(midCount > 0 ? 18 : 0, (midCount * 170.0) / total);
+    double lowH = Math.Max(lowCount > 0 ? 24 : 0, 170.0 - highH - midH);
+    var sumH = Math.Max(1.0, highH + midH + lowH);
+    highH = highH * 170.0 / sumH;
+    midH = midH * 170.0 / sumH;
+    lowH = lowH * 170.0 / sumH;
+}
+
+<div class="quota-tube-wrap">
+    <div class="quota-tube" role="img" aria-label="Vertical storage quota utilization breakdown">
+        <div class="tube-seg tube-high" style="height:@F(highH)px;" title="Warning / Critical / Over Quota: @highCount"></div>
+        <div class="tube-seg tube-mid" style="height:@F(midH)px;" title="50-84% Quota Used: @midCount"></div>
+        <div class="tube-seg tube-low" style="height:@F(lowH)px;" title="Under 50% or Unlimited: @lowCount"></div>
+    </div>
+
+    <div class="quota-tube-legend">
+        <div>
+            <div class="muted" style="font-size:11.5px;">&ge; @WarningPercent% Warning / Crit</div>
+            <span class="badge badge-crit mono" style="margin-top:4px;">@highCount.ToString("N0") mailboxes</span>
+        </div>
+        <div>
+            <div class="muted" style="font-size:11.5px;">50 – @(WarningPercent - 1)% Used</div>
+            <span class="badge badge-warn mono" style="margin-top:4px;">@midCount.ToString("N0") mailboxes</span>
+        </div>
+        <div>
+            <div class="muted" style="font-size:11.5px;">&lt; 50% / Unlimited</div>
+            <span class="badge badge-ok mono" style="margin-top:4px;">@lowCount.ToString("N0") mailboxes</span>
+        </div>
+    </div>
+</div>
+
+@code {
+    [Parameter] public IReadOnlyList<BucketCountDto>? QuotaDistribution { get; set; }
+    [Parameter] public double WarningPercent { get; set; } = 85;
+
+    private static string F(double v) => v.ToString("F1", CultureInfo.InvariantCulture);
+}

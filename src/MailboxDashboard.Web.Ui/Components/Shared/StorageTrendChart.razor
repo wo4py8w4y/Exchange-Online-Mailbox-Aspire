@@ -6,98 +6,167 @@
 }
 else
 {
-    var width = 620.0;
-    var height = 210.0;
-    var padLeft = 48.0;
-    var padRight = 14.0;
-    var padTop = 14.0;
-    var padBottom = 28.0;
+    var width = 660.0;
+    var height = 240.0;
+    var padLeft = 52.0;
+    var padRight = 24.0;
+    var padTop = 26.0;
+    var padBottom = 30.0;
     var plotW = width - padLeft - padRight;
     var plotH = height - padTop - padBottom;
 
-    var maxVal = Math.Max(1.0, Points.Max(p => Math.Max(p.PrimaryGb, p.PrimaryGb + p.ArchiveGb)) * 1.12);
+    // Project a 14-day linear forecast from recent growth slope
     var count = Points.Count;
+    var latestPrimary = Points[^1].PrimaryGb;
+    var latestTotal = Points[^1].PrimaryGb + Points[^1].ArchiveGb;
+    var firstTotal = Points[0].PrimaryGb + Points[0].ArchiveGb;
+    var firstPrimary = Points[0].PrimaryGb;
+    var spanDays = Math.Max(1.0, count - 1);
+    var dailyTotalSlope = Math.Max(0.0, (latestTotal - firstTotal) / spanDays);
+    var dailyPrimarySlope = Math.Max(0.0, (latestPrimary - firstPrimary) / spanDays);
 
-    string ToPt(int idx, double val)
+    var forecastSteps = Math.Min(7, Math.Max(3, count / 4));
+    var forecastTotal = latestTotal + dailyTotalSlope * 14.0;
+    var forecastPrimary = latestPrimary + dailyPrimarySlope * 14.0;
+
+    var maxVal = Math.Max(1.0, Math.Max(Points.Max(p => p.PrimaryGb + p.ArchiveGb), forecastTotal) * 1.15);
+    var totalSlots = count + forecastSteps;
+
+    double XAt(int idx) => padLeft + (totalSlots <= 1 ? plotW / 2 : (plotW * idx) / (totalSlots - 1));
+    double YAt(double val) => padTop + plotH - (val / maxVal) * plotH;
+
+    string SmoothPath(IReadOnlyList<(double X, double Y)> pts)
     {
-        var x = padLeft + (count == 1 ? plotW / 2 : (plotW * idx) / (count - 1));
-        var y = padTop + plotH - (val / maxVal) * plotH;
-        return $"{x.ToString("F1", CultureInfo.InvariantCulture)},{y.ToString("F1", CultureInfo.InvariantCulture)}";
+        if (pts.Count == 0) return string.Empty;
+        if (pts.Count == 1) return $"M {F(pts[0].X)} {F(pts[0].Y)}";
+        var sb = new System.Text.StringBuilder();
+        sb.Append($"M {F(pts[0].X)} {F(pts[0].Y)}");
+        for (var i = 0; i < pts.Count - 1; i++)
+        {
+            var p0 = pts[Math.Max(0, i - 1)];
+            var p1 = pts[i];
+            var p2 = pts[i + 1];
+            var p3 = pts[Math.Min(pts.Count - 1, i + 2)];
+            var c1x = p1.X + (p2.X - p0.X) / 6.0;
+            var c1y = Math.Clamp(p1.Y + (p2.Y - p0.Y) / 6.0, padTop, padTop + plotH);
+            var c2x = p2.X - (p3.X - p1.X) / 6.0;
+            var c2y = Math.Clamp(p2.Y - (p3.Y - p1.Y) / 6.0, padTop, padTop + plotH);
+            sb.Append($" C {F(c1x)} {F(c1y)}, {F(c2x)} {F(c2y)}, {F(p2.X)} {F(p2.Y)}");
+        }
+        return sb.ToString();
     }
 
-    var totalLine = string.Join(" ", Points.Select((p, i) => ToPt(i, p.PrimaryGb + p.ArchiveGb)));
-    var primaryLine = string.Join(" ", Points.Select((p, i) => ToPt(i, p.PrimaryGb)));
-    var firstX = padLeft.ToString("F1", CultureInfo.InvariantCulture);
-    var lastX = (padLeft + plotW).ToString("F1", CultureInfo.InvariantCulture);
-    var baseY = (padTop + plotH).ToString("F1", CultureInfo.InvariantCulture);
-    var primaryArea = $"{firstX},{baseY} {primaryLine} {lastX},{baseY}";
-    var totalArea = $"{firstX},{baseY} {totalLine} {lastX},{baseY}";
+    var totalPts = Points.Select((p, i) => (XAt(i), YAt(p.PrimaryGb + p.ArchiveGb))).ToList();
+    var primaryPts = Points.Select((p, i) => (XAt(i), YAt(p.PrimaryGb))).ToList();
+    var archivePts = Points.Select((p, i) => (XAt(i), YAt(p.ArchiveGb))).ToList();
 
-    <svg viewBox="0 0 620 210" style="width:100%; height:auto; display:block;" role="img" aria-label="Storage trend chart">
+    var totalCurve = SmoothPath(totalPts);
+    var primaryCurve = SmoothPath(primaryPts);
+    var archiveCurve = SmoothPath(archivePts);
+
+    var baseY = padTop + plotH;
+    var totalArea = $"{totalCurve} L {F(totalPts[^1].Item1)} {F(baseY)} L {F(totalPts[0].Item1)} {F(baseY)} Z";
+    var primaryArea = $"{primaryCurve} L {F(primaryPts[^1].Item1)} {F(baseY)} L {F(primaryPts[0].Item1)} {F(baseY)} Z";
+
+    var lastIdx = count - 1;
+    var fxStart = XAt(lastIdx);
+    var fxEnd = XAt(totalSlots - 1);
+    var fyTotalStart = YAt(latestTotal);
+    var fyTotalEnd = YAt(forecastTotal);
+    var fyPrimStart = YAt(latestPrimary);
+    var fyPrimEnd = YAt(forecastPrimary);
+
+    var uid = $"st-{Guid.NewGuid():N}"[..12];
+
+    <svg viewBox="0 0 660 240" style="width:100%; height:auto; display:block;" role="img" aria-label="Mailbox storage growth and 14-day forecast">
         <defs>
-            <linearGradient id="primaryGrad" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stop-color="var(--primary)" stop-opacity="0.32" />
-                <stop offset="100%" stop-color="var(--primary)" stop-opacity="0.02" />
+            <filter id="@($"{uid}-glow")" x="-15%" y="-15%" width="130%" height="130%">
+                <feGaussianBlur stdDeviation="2.6" result="blur" />
+                <feMerge>
+                    <feMergeNode in="blur" />
+                    <feMergeNode in="SourceGraphic" />
+                </feMerge>
+            </filter>
+            <linearGradient id="@($"{uid}-totGrad")" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="var(--neon-cyan, var(--primary-2))" stop-opacity="0.34" />
+                <stop offset="100%" stop-color="var(--neon-cyan, var(--primary-2))" stop-opacity="0.01" />
             </linearGradient>
-            <linearGradient id="totalGrad" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stop-color="var(--primary-2)" stop-opacity="0.22" />
-                <stop offset="100%" stop-color="var(--primary-2)" stop-opacity="0.01" />
+            <linearGradient id="@($"{uid}-priGrad")" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="var(--neon-violet, var(--primary))" stop-opacity="0.30" />
+                <stop offset="100%" stop-color="var(--neon-violet, var(--primary))" stop-opacity="0.01" />
             </linearGradient>
         </defs>
 
-        @for (var g = 0; g <= 3; g++)
+        @for (var g = 0; g <= 4; g++)
         {
-            var ratio = g / 3.0;
+            var ratio = g / 4.0;
             var gy = padTop + plotH * (1 - ratio);
             var labelVal = maxVal * ratio;
             <g>
-                <line x1="@padLeft.ToString("F1", CultureInfo.InvariantCulture)"
-                      y1="@gy.ToString("F1", CultureInfo.InvariantCulture)"
-                      x2="@((width - padRight).ToString("F1", CultureInfo.InvariantCulture))"
-                      y2="@gy.ToString("F1", CultureInfo.InvariantCulture)"
-                      stroke="var(--grid)" stroke-width="1" />
-                <text x="@((padLeft - 6).ToString("F1", CultureInfo.InvariantCulture))"
-                      y="@((gy + 4).ToString("F1", CultureInfo.InvariantCulture))"
-                      text-anchor="end" fill="var(--text-3)" font-size="10.5">
+                <line x1="@F(padLeft)" y1="@F(gy)" x2="@F(width - padRight)" y2="@F(gy)" stroke="var(--grid)" stroke-width="1" />
+                <text x="@F(padLeft - 8)" y="@F(gy + 4)" text-anchor="end" fill="var(--text-3)" font-size="10.5">
                     @($"{labelVal:F0} GB")
                 </text>
             </g>
         }
 
-        <polygon points="@totalArea" fill="url(#totalGrad)" />
-        <polygon points="@primaryArea" fill="url(#primaryGrad)" />
+        <!-- Forecast divider -->
+        <line x1="@F(fxStart)" y1="@F(padTop)" x2="@F(fxStart)" y2="@F(baseY)"
+              stroke="var(--text-3)" stroke-opacity="0.45" stroke-width="1" stroke-dasharray="3 3" />
 
-        <polyline fill="none" stroke="var(--primary-2)" stroke-width="2" stroke-dasharray="4 3" points="@totalLine" />
-        <polyline fill="none" stroke="var(--primary)" stroke-width="2.5" points="@primaryLine" />
+        <!-- Layered glowing areas -->
+        <path d="@totalArea" fill="url(#@($"{uid}-totGrad"))" />
+        <path d="@primaryArea" fill="url(#@($"{uid}-priGrad"))" />
 
+        <!-- Smooth neon curves -->
+        <path d="@archiveCurve" fill="none" stroke="var(--neon-coral, var(--over))" stroke-width="1.8" stroke-opacity="0.85" />
+        <path d="@primaryCurve" fill="none" stroke="var(--neon-violet, var(--primary))" stroke-width="2.4" filter="url(#@($"{uid}-glow"))" />
+        <path d="@totalCurve" fill="none" stroke="var(--neon-cyan, var(--primary-2))" stroke-width="2.6" filter="url(#@($"{uid}-glow"))" />
+
+        <!-- Dashed 14-day forecast projection -->
+        <line x1="@F(fxStart)" y1="@F(fyTotalStart)" x2="@F(fxEnd)" y2="@F(fyTotalEnd)"
+              stroke="var(--neon-cyan, var(--primary-2))" stroke-width="2" stroke-dasharray="5 4" />
+        <line x1="@F(fxStart)" y1="@F(fyPrimStart)" x2="@F(fxEnd)" y2="@F(fyPrimEnd)"
+              stroke="var(--neon-violet, var(--primary))" stroke-width="1.8" stroke-dasharray="5 4" />
+
+        <!-- Active endpoint nodes -->
+        <circle cx="@F(fxStart)" cy="@F(fyTotalStart)" r="4.5" fill="var(--surface)" stroke="var(--neon-cyan, var(--primary-2))" stroke-width="2.5" />
+        <circle cx="@F(fxStart)" cy="@F(fyPrimStart)" r="4" fill="var(--surface)" stroke="var(--neon-violet, var(--primary))" stroke-width="2.2" />
+        <circle cx="@F(fxEnd)" cy="@F(fyTotalEnd)" r="3.5" fill="var(--neon-cyan, var(--primary-2))" />
+
+        <!-- 14-Day Forecast Callout Pill -->
         <g>
-            <text x="@firstX" y="@((height - 6).ToString("F1", CultureInfo.InvariantCulture))" fill="var(--text-3)" font-size="10.5">
-                @Points[0].Date.ToString("MMM dd")
+            <rect x="@F(Math.Min(width - 134, fxStart + 8))" y="@F(Math.Max(4, fyTotalEnd - 26))" width="118" height="22" rx="6"
+                  fill="var(--surface)" stroke="var(--neon-cyan, var(--primary-2))" stroke-opacity="0.6" stroke-width="1" />
+            <text x="@F(Math.Min(width - 134, fxStart + 8) + 59)" y="@F(Math.Max(4, fyTotalEnd - 26) + 14.5)"
+                  text-anchor="middle" fill="var(--text)" font-size="10" font-weight="700">
+                14d Forecast: @($"{forecastTotal:N0} GB")
             </text>
+        </g>
+
+        <!-- Date Axis -->
+        <g>
+            <text x="@F(XAt(0))" y="@F(height - 7)" fill="var(--text-3)" font-size="10.5">@Points[0].Date.ToString("MMM dd")</text>
             @if (count > 2)
             {
-                var mid = Points[count / 2];
-                <g>
-                    <text x="@((padLeft + plotW / 2).ToString("F1", CultureInfo.InvariantCulture))"
-                          y="@((height - 6).ToString("F1", CultureInfo.InvariantCulture))"
-                          text-anchor="middle" fill="var(--text-3)" font-size="10.5">
-                        @mid.Date.ToString("MMM dd")
-                    </text>
-                </g>
+                var mid = count / 2;
+                <g><text x="@F(XAt(mid))" y="@F(height - 7)" text-anchor="middle" fill="var(--text-3)" font-size="10.5">@Points[mid].Date.ToString("MMM dd")</text></g>
             }
-            <text x="@lastX" y="@((height - 6).ToString("F1", CultureInfo.InvariantCulture))" text-anchor="end" fill="var(--text-3)" font-size="10.5">
-                @Points[^1].Date.ToString("MMM dd")
-            </text>
+            <text x="@F(fxStart)" y="@F(height - 7)" text-anchor="middle" fill="var(--text-2)" font-size="10.5" font-weight="600">@Points[^1].Date.ToString("MMM dd")</text>
+            <text x="@F(fxEnd)" y="@F(height - 7)" text-anchor="end" fill="var(--neon-cyan, var(--primary-2))" font-size="10.5">+14d</text>
         </g>
     </svg>
 
     <div class="filter-row" style="margin-top:8px; font-size:12px; color:var(--text-2);">
-        <span><strong style="color:var(--primary)">&#x25AC;</strong> Primary: @Points[^1].PrimaryGb.ToString("N1") GB</span>
-        <span><strong style="color:var(--primary-2)">&#x2508;</strong> Primary + Archive: @((Points[^1].PrimaryGb + Points[^1].ArchiveGb).ToString("N1")) GB</span>
+        <span><strong style="color:var(--neon-cyan, var(--primary-2))">●</strong> Total: @latestTotal.ToString("N1") GB</span>
+        <span><strong style="color:var(--neon-violet, var(--primary))">●</strong> Primary: @latestPrimary.ToString("N1") GB</span>
+        <span><strong style="color:var(--neon-coral, var(--over))">●</strong> Archive: @Points[^1].ArchiveGb.ToString("N1") GB</span>
         <span class="muted">(@Points.Count day(s) tracked)</span>
     </div>
 }
 
 @code {
     [Parameter] public IReadOnlyList<StorageTrendPointDto>? Points { get; set; }
+
+    private static string F(double v) => v.ToString("F1", CultureInfo.InvariantCulture);
 }
