@@ -13,7 +13,7 @@ public sealed class MailboxQueryService(
     MailboxDbContext db,
     IDistributedCache cache,
     StorageProviderInfo storageProvider,
-    IOptions<MailboxDashboardOptions> options)
+    IOptionsSnapshot<MailboxDashboardOptions> options)
 {
     private static readonly JsonSerializerOptions CacheJsonOptions = new(JsonSerializerDefaults.Web);
 

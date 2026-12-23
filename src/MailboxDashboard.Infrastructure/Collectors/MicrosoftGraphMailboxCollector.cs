@@ -21,7 +21,7 @@ namespace MailboxDashboard.Infrastructure.Collectors;
 /// </summary>
 public sealed class MicrosoftGraphMailboxCollector(
     IHttpClientFactory httpClientFactory,
-    IOptions<MailboxDashboardOptions> options,
+    IOptionsSnapshot<MailboxDashboardOptions> options,
     ILogger<MicrosoftGraphMailboxCollector> logger) : IMailboxCollector
 {
     public static readonly string[] UnavailableGraphFields =

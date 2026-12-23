@@ -59,196 +59,278 @@ else if (_overview is not null)
             </span>
         </div>
         <div class="filter-row">
-            <a href="permissions?view=circular" class="btn btn-sm">Circular Permission Map</a>
-            <a href="collections" class="btn btn-sm">Collector</a>
+            <a href="permissions?view=mindmap" class="btn btn-sm">Permission Map</a>
+            <a href="config" class="btn btn-sm">Configure Views</a>
             <button type="button" class="btn btn-sm btn-primary" @onclick="LoadAllAsync">Refresh</button>
         </div>
     </section>
 
-    <!-- 4 Glowing Neon KPI Cards -->
-    <section class="grid grid-kpi" aria-label="Key telemetry metrics">
-        <article class="card kpi-card" style="--kpi-accent: var(--neon-cyan, var(--primary-2));">
-            <div class="kpi-label">Total Mailboxes</div>
-            <div class="kpi-value">@_overview.Kpis.TotalMailboxes.ToString("N0")</div>
-            <div class="kpi-sub">
-                @_overview.Kpis.ArchiveEnabledCount archive-enabled · @_overview.Kpis.TotalDelegations delegations
+    var viz = UiState.Visualizations;
+
+    <!-- Configurable KPI Strip: 6-Card Executive Reference or 4-Card Neon -->
+    @if (viz.KpiStripStyle == "Executive6")
+    {
+        <section class="grid grid-kpi-6" aria-label="Key telemetry metrics">
+            <article class="card exec-kpi" style="--kpi-accent: #38bdf8;">
+                <div class="exec-kpi-top">
+                    <span class="kpi-label">Total Mailboxes</span>
+                    <span class="exec-kpi-tag">Scope</span>
+                </div>
+                <div class="exec-kpi-val">@_overview.Kpis.TotalMailboxes.ToString("N0")</div>
+                <div class="exec-kpi-delta ok">&#x25B2; @healthyRatePct.ToString("F1")% within quota</div>
+            </article>
+
+            <article class="card exec-kpi" style="--kpi-accent: #3b82f6;">
+                <div class="exec-kpi-top">
+                    <span class="kpi-label">Total Storage</span>
+                    <span class="exec-kpi-tag">GB</span>
+                </div>
+                <div class="exec-kpi-val">@_overview.Kpis.TotalStorageGb.ToString("N1") <small>GB</small></div>
+                <div class="exec-kpi-delta info">Primary @_overview.Kpis.PrimaryStorageGb.ToString("N1") GB</div>
+            </article>
+
+            <article class="card exec-kpi" style="--kpi-accent: #a855f7;">
+                <div class="exec-kpi-top">
+                    <span class="kpi-label">Archive Storage</span>
+                    <span class="exec-kpi-tag">Online</span>
+                </div>
+                <div class="exec-kpi-val">@_overview.Kpis.ArchiveStorageGb.ToString("N1") <small>GB</small></div>
+                <div class="exec-kpi-delta info">@_overview.Kpis.ArchiveEnabledCount archive-enabled</div>
+            </article>
+
+            <article class="card exec-kpi" style="--kpi-accent: #f43f5e;">
+                <div class="exec-kpi-top">
+                    <span class="kpi-label">Quota Alerts</span>
+                    <span class="exec-kpi-tag">Risk</span>
+                </div>
+                <div class="exec-kpi-val" style="color:@(_overview.Kpis.AttentionRequiredCount > 0 ? "var(--crit)" : "var(--ok)")">
+                    @_overview.Kpis.AttentionRequiredCount.ToString("N0")
+                </div>
+                <div class="exec-kpi-delta @(_overview.Kpis.OverQuotaCount > 0 ? "crit" : "ok")">
+                    @_overview.Kpis.OverQuotaCount over · @_overview.Kpis.CriticalCount crit
+                </div>
+            </article>
+
+            <article class="card exec-kpi" style="--kpi-accent: #f59e0b;">
+                <div class="exec-kpi-top">
+                    <span class="kpi-label">Delegations</span>
+                    <span class="exec-kpi-tag">Shared</span>
+                </div>
+                <div class="exec-kpi-val">@_overview.Kpis.TotalDelegations.ToString("N0")</div>
+                <div class="exec-kpi-delta warn">@_overview.Kpis.LicenseGapCount license gaps</div>
+            </article>
+
+            <article class="card exec-kpi" style="--kpi-accent: #10b981;">
+                <div class="exec-kpi-top">
+                    <span class="kpi-label">Active Mailboxes</span>
+                    <span class="exec-kpi-tag">&lt;90d</span>
+                </div>
+                <div class="exec-kpi-val" style="color:var(--ok);">@activeMailboxes.ToString("N0")</div>
+                <div class="exec-kpi-delta ok">&#x25B2; @activeRatePct.ToString("F1")% active rate</div>
+            </article>
+        </section>
+    }
+    else
+    {
+        <section class="grid grid-kpi" aria-label="Key telemetry metrics">
+            <article class="card kpi-card" style="--kpi-accent: var(--neon-cyan, var(--primary-2));">
+                <div class="kpi-label">Total Mailboxes</div>
+                <div class="kpi-value">@_overview.Kpis.TotalMailboxes.ToString("N0")</div>
+                <div class="kpi-sub">
+                    @_overview.Kpis.ArchiveEnabledCount archive-enabled · @_overview.Kpis.TotalDelegations delegations
+                </div>
+                <div class="kpi-bar">
+                    <div class="kpi-bar-fill" style="width:@($"{Math.Min(100, healthyRatePct):F0}%")"></div>
+                </div>
+            </article>
+
+            <article class="card kpi-card" style="--kpi-accent: var(--neon-blue, var(--primary));">
+                <div class="kpi-label">Storage Consumed</div>
+                <div class="kpi-value">@_overview.Kpis.TotalStorageGb.ToString("N1") <span style="font-size:15px; color:var(--text-2);">GB</span></div>
+                <div class="kpi-sub">
+                    Primary @_overview.Kpis.PrimaryStorageGb.ToString("N1") GB · Archive @_overview.Kpis.ArchiveStorageGb.ToString("N1") GB
+                </div>
+                <div class="kpi-bar">
+                    @{
+                        var archiveShare = _overview.Kpis.TotalStorageGb <= 0 ? 0 : (_overview.Kpis.PrimaryStorageGb * 100.0 / _overview.Kpis.TotalStorageGb);
+                    }
+                    <div class="kpi-bar-fill" style="width:@($"{archiveShare:F0}%"); background:linear-gradient(90deg, var(--neon-blue), var(--neon-violet));"></div>
+                </div>
+            </article>
+
+            <article class="card kpi-card" style="--kpi-accent: var(--neon-coral, var(--crit));">
+                <div class="kpi-label">Quota Pressure &amp; Alerts</div>
+                <div class="kpi-value" style="color:@(_overview.Kpis.AttentionRequiredCount > 0 ? "var(--neon-coral, var(--crit))" : "var(--ok)")">
+                    @_overview.Kpis.AttentionRequiredCount
+                </div>
+                <div class="kpi-sub">
+                    @_overview.Kpis.OverQuotaCount over quota · @_overview.Kpis.CriticalCount critical · @_overview.Kpis.WarningCount warning
+                </div>
+                <div class="kpi-bar">
+                    @{
+                        var pressurePct = _overview.Kpis.TotalMailboxes == 0 ? 0 : (_overview.Kpis.AttentionRequiredCount * 100.0 / _overview.Kpis.TotalMailboxes);
+                    }
+                    <div class="kpi-bar-fill" style="width:@($"{Math.Max(pressurePct > 0 ? 6 : 0, pressurePct):F0}%"); background:linear-gradient(90deg, var(--neon-amber), var(--neon-coral));"></div>
+                </div>
+            </article>
+
+            <article class="card kpi-card" style="--kpi-accent: var(--neon-emerald, var(--ok));">
+                <div class="kpi-label">Active Mailbox Rate</div>
+                <div class="kpi-value" style="color:var(--neon-emerald, var(--ok));">@activeRatePct.ToString("F1")%</div>
+                <div class="kpi-sub">
+                    @activeMailboxes.ToString("N0") active (&lt;90d) · @_overview.Kpis.LicenseGapCount license gaps
+                </div>
+                <div class="kpi-bar">
+                    <div class="kpi-bar-fill" style="width:@($"{activeRatePct:F0}%"); background:linear-gradient(90deg, var(--neon-emerald), var(--neon-cyan));"></div>
+                </div>
+            </article>
+        </section>
+    }
+
+    <!-- Primary Analytics Row: Wide Storage Trend + Health Disposition -->
+    <section class="grid grid-wide">
+        <article class="card">
+            <div class="card-head">
+                <div>
+                    <h2>Mailbox Storage Volume &amp; Forecast</h2>
+                    <p>Primary, archive, and projected tenant capacity trend</p>
+                </div>
+                <span class="badge badge-info">@(viz.StorageTrendChartType == "GroupedBars" ? "Grouped Bars" : "Forecast Active")</span>
             </div>
-            <div class="kpi-bar">
-                <div class="kpi-bar-fill" style="width:@($"{Math.Min(100, healthyRatePct):F0}%")"></div>
-            </div>
+            @if (viz.StorageTrendChartType == "GroupedBars")
+            {
+                <GroupedBarTrendChart Points="_overview.StorageTrend" MaxBars="14" />
+            }
+            else
+            {
+                <StorageTrendChart Points="_overview.StorageTrend" />
+            }
         </article>
 
-        <article class="card kpi-card" style="--kpi-accent: var(--neon-blue, var(--primary));">
-            <div class="kpi-label">Storage Consumed</div>
-            <div class="kpi-value">@_overview.Kpis.TotalStorageGb.ToString("N1") <span style="font-size:15px; color:var(--text-2);">GB</span></div>
-            <div class="kpi-sub">
-                Primary @_overview.Kpis.PrimaryStorageGb.ToString("N1") GB · Archive @_overview.Kpis.ArchiveStorageGb.ToString("N1") GB
+        <article class="card">
+            <div class="card-head">
+                <div>
+                    <h2>Mailbox Health Disposition</h2>
+                    <p>Quota status distribution across active scope</p>
+                </div>
             </div>
-            <div class="kpi-bar">
-                @{
-                    var archiveShare = _overview.Kpis.TotalStorageGb <= 0 ? 0 : (_overview.Kpis.PrimaryStorageGb * 100.0 / _overview.Kpis.TotalStorageGb);
-                }
-                <div class="kpi-bar-fill" style="width:@($"{archiveShare:F0}%"); background:linear-gradient(90deg, var(--neon-blue), var(--neon-violet));"></div>
-            </div>
-        </article>
-
-        <article class="card kpi-card" style="--kpi-accent: var(--neon-coral, var(--crit));">
-            <div class="kpi-label">Quota Pressure &amp; Alerts</div>
-            <div class="kpi-value" style="color:@(_overview.Kpis.AttentionRequiredCount > 0 ? "var(--neon-coral, var(--crit))" : "var(--ok)")">
-                @_overview.Kpis.AttentionRequiredCount
-            </div>
-            <div class="kpi-sub">
-                @_overview.Kpis.OverQuotaCount over quota · @_overview.Kpis.CriticalCount critical · @_overview.Kpis.WarningCount warning
-            </div>
-            <div class="kpi-bar">
-                @{
-                    var pressurePct = _overview.Kpis.TotalMailboxes == 0 ? 0 : (_overview.Kpis.AttentionRequiredCount * 100.0 / _overview.Kpis.TotalMailboxes);
-                }
-                <div class="kpi-bar-fill" style="width:@($"{Math.Max(pressurePct > 0 ? 6 : 0, pressurePct):F0}%"); background:linear-gradient(90deg, var(--neon-amber), var(--neon-coral));"></div>
-            </div>
-        </article>
-
-        <article class="card kpi-card" style="--kpi-accent: var(--neon-emerald, var(--ok));">
-            <div class="kpi-label">Active Mailbox Rate</div>
-            <div class="kpi-value" style="color:var(--neon-emerald, var(--ok));">@activeRatePct.ToString("F1")%</div>
-            <div class="kpi-sub">
-                @activeMailboxes.ToString("N0") active (&lt;90d) · @_overview.Kpis.LicenseGapCount license gaps
-            </div>
-            <div class="kpi-bar">
-                <div class="kpi-bar-fill" style="width:@($"{activeRatePct:F0}%"); background:linear-gradient(90deg, var(--neon-emerald), var(--neon-cyan));"></div>
-            </div>
+            @if (viz.HealthChartType == "ConcentricRings")
+            {
+                <ConcentricRingChart TotalMailboxes="_overview.Kpis.TotalMailboxes"
+                                     HealthyCount="_overview.HealthBreakdown.Healthy + _overview.HealthBreakdown.Unlimited"
+                                     ArchiveCount="_overview.Kpis.ArchiveEnabledCount"
+                                     AttentionCount="_overview.Kpis.WarningCount + _overview.Kpis.CriticalCount"
+                                     OverQuotaCount="_overview.Kpis.OverQuotaCount" />
+            }
+            else if (viz.HealthChartType == "HorizontalBars")
+            {
+                var healthBuckets = new List<BucketCountDto>
+                {
+                    new("Healthy", _overview.HealthBreakdown.Healthy, "ok"),
+                    new("Warning", _overview.HealthBreakdown.Warning, "warn"),
+                    new("Critical", _overview.HealthBreakdown.Critical, "crit"),
+                    new("Over Quota", _overview.HealthBreakdown.OverQuota, "over"),
+                    new("Unlimited", _overview.HealthBreakdown.Unlimited, "unl")
+                };
+                <HorizontalBarChart Buckets="healthBuckets" />
+            }
+            else
+            {
+                <HealthDonutChart Breakdown="_overview.HealthBreakdown" />
+            }
         </article>
     </section>
 
-    <!-- Primary Analytics Row: Concentric Rings + Neon Storage Growth & Forecast + Vertical Quota Tube -->
-    <section class="grid-analytics-main">
-        <article class="card">
-            <div class="card-head">
-                <div>
-                    <h2>Classification &amp; Tier Rings</h2>
-                    <p>Concentric health, archive, and quota status</p>
+    <!-- Middle Analytics Row: 7-Day Trend + Quota Distribution + Top Storage Consumers -->
+    <section class="grid @(viz.SecondaryTrendChartType == "Hidden" ? "grid-2" : "grid-3")">
+        @if (viz.SecondaryTrendChartType != "Hidden")
+        {
+            <article class="card">
+                <div class="card-head">
+                    <div>
+                        <h2>Storage Trend (Last 7 Days)</h2>
+                        <p>Primary vs archive growth comparison</p>
+                    </div>
                 </div>
-            </div>
-            <ConcentricRingChart TotalMailboxes="_overview.Kpis.TotalMailboxes"
-                                 HealthyCount="_overview.HealthBreakdown.Healthy + _overview.HealthBreakdown.Unlimited"
-                                 ArchiveCount="_overview.Kpis.ArchiveEnabledCount"
-                                 AttentionCount="_overview.Kpis.WarningCount + _overview.Kpis.CriticalCount"
-                                 OverQuotaCount="_overview.Kpis.OverQuotaCount" />
-        </article>
+                @if (viz.SecondaryTrendChartType == "AreaLine")
+                {
+                    <StorageTrendChart Points="_overview.StorageTrend" />
+                }
+                else
+                {
+                    <GroupedBarTrendChart Points="_overview.StorageTrend" MaxBars="7" />
+                }
+            </article>
+        }
 
         <article class="card">
             <div class="card-head">
                 <div>
-                    <h2>Mailbox Storage Growth &amp; 14-Day Forecast</h2>
-                    <p>Layered primary, archive, and projected tenant growth</p>
-                </div>
-                <span class="badge badge-info">Forecast Active</span>
-            </div>
-            <StorageTrendChart Points="_overview.StorageTrend" />
-        </article>
-
-        <article class="card">
-            <div class="card-head">
-                <div>
-                    <h2>Storage Quota Limits</h2>
-                    <p>Utilization tiers across current scope</p>
+                    <h2>Quota Utilization Tiers</h2>
+                    <p>Mailbox distribution across usage brackets</p>
                 </div>
             </div>
-            <QuotaTubeChart QuotaDistribution="_overview.QuotaDistribution" WarningPercent="_overview.WarningPercent" />
-        </article>
-    </section>
-
-    <!-- Secondary Analytics Row: Sankey Governance Flow + Polar Activity Wheel + Top Consumers Honeycomb -->
-    <section class="grid-analytics-bottom">
-        <article class="card">
-            <div class="card-head">
-                <div>
-                    <h2>Capacity &amp; Governance Flow</h2>
-                    <p>Primary &amp; archived distribution to compliance outcomes</p>
-                </div>
-            </div>
-            <GovernanceFlowSankey Kpis="_overview.Kpis" />
-        </article>
-
-        <article class="card">
-            <div class="card-head">
-                <div>
-                    <h2>Activity &amp; Recency Pattern</h2>
-                    <p>Radial distribution of time since last mailbox logon</p>
-                </div>
-            </div>
-            <RadialActivityWheel Buckets="_overview.LogonActivity" />
+            @if (viz.QuotaChartType == "QuotaTube")
+            {
+                <QuotaTubeChart QuotaDistribution="_overview.QuotaDistribution" WarningPercent="_overview.WarningPercent" />
+            }
+            else
+            {
+                <HorizontalBarChart Buckets="_overview.QuotaDistribution" />
+            }
         </article>
 
         <article class="card">
             <div class="card-head">
                 <div>
                     <h2>Top Storage Consumers</h2>
-                    <p>Click any glowing mailbox hexagon to inspect</p>
+                    <p>Highest capacity mailboxes in current scope</p>
                 </div>
             </div>
-            <DepartmentHexCluster Consumers="_overview.TopConsumers" />
+            @if (viz.TopConsumersChartType == "HexCluster")
+            {
+                <DepartmentHexCluster Consumers="_overview.TopConsumers" />
+            }
+            else
+            {
+                <RankedProgressTable Consumers="_overview.TopConsumers" MaxRows="6" />
+            }
         </article>
     </section>
 
-    <!-- Operational Readiness & Quick Actions -->
-    <section class="grid grid-2">
-        <article class="card">
-            <div class="card-head">
-                <div>
-                    <h2>Operational readiness</h2>
-                    <p>Configuration and governance signals requiring review</p>
-                </div>
-            </div>
-            <div class="signal-list">
-                @foreach (var sig in _overview.ReadinessSignals)
-                {
-                    <div class="signal-item">
-                        <div>
-                            <div style="display:flex; align-items:center; gap:8px;">
-                                <StatusBadge Value="@sig.Tone" Label="@sig.Tone.ToUpperInvariant()" />
-                                <strong>@sig.Title</strong>
-                            </div>
-                            <div class="muted" style="font-size:12.5px; margin-top:3px;">@sig.Detail</div>
-                        </div>
-                        @if (!string.IsNullOrWhiteSpace(sig.ActionHref))
-                        {
-                            <a href="@sig.ActionHref.TrimStart('/')" class="btn btn-sm">Inspect</a>
-                        }
+    <!-- Bottom Governance / Health Row -->
+    @if (viz.ActivityChartType == "SankeyAndWheel")
+    {
+        <section class="grid grid-2">
+            <article class="card">
+                <div class="card-head">
+                    <div>
+                        <h2>Capacity &amp; Governance Flow</h2>
+                        <p>Primary &amp; archived distribution to compliance outcomes</p>
                     </div>
-                }
-            </div>
-        </article>
-
-        <article class="card">
-            <div class="card-head">
-                <div>
-                    <h2>Quick actions</h2>
-                    <p>Open focused mailbox investigations, permission maps, and exports</p>
                 </div>
-            </div>
-            <div class="quick-grid">
-                <a class="quick-tile" href="permissions?view=circular">
-                    <strong>Circular permission ring</strong>
-                    <small>Explore variable-depth concentric delegation hierarchy</small>
-                </a>
-                <a class="quick-tile" href="permissions?view=mindmap">
-                    <strong>Expandable mind map</strong>
-                    <small>Drill User → Mailbox → Other Users with SVG/PNG export</small>
-                </a>
-                <a class="quick-tile" href="thresholds">
-                    <strong>Threshold review</strong>
-                    <small>Inspect warning, critical, and over-quota alerts</small>
-                </a>
-                <a class="quick-tile" href="reports">
-                    <strong>Reports &amp; JSON backups</strong>
-                    <small>Export CSV/JSON with SHA-256 or import legacy files</small>
-                </a>
-            </div>
-        </article>
-    </section>
+                <GovernanceFlowSankey Kpis="_overview.Kpis" />
+            </article>
+
+            <article class="card">
+                <div class="card-head">
+                    <div>
+                        <h2>Activity &amp; Recency Pattern</h2>
+                        <p>Radial distribution of time since last mailbox logon</p>
+                    </div>
+                </div>
+                <RadialActivityWheel Buckets="_overview.LogonActivity" />
+            </article>
+        </section>
+    }
+    else
+    {
+        <ExecutiveHealthPanel Overview="_overview" />
+    }
 
     <!-- Full Sortable & Filterable Mailboxes Table -->
+    @if (viz.ShowMailboxTableOnOverview)
+    {
     <section class="card">
         <div class="card-head">
             <div>
@@ -366,6 +448,7 @@ else if (_overview is not null)
             </div>
         }
     </section>
+    }
 }
 
 @code {
@@ -382,8 +465,11 @@ else if (_overview is not null)
     protected override async Task OnInitializedAsync()
     {
         UiState.OnFilterChanged += HandleUiStateChanged;
+        UiState.OnChange += HandleChromeChanged;
         await LoadAllAsync();
     }
+
+    private void HandleChromeChanged() => _ = InvokeAsync(StateHasChanged);
 
     private void HandleUiStateChanged()
     {
@@ -455,5 +541,9 @@ else if (_overview is not null)
 
     private string SortArrow(string col) => _sortBy == col ? (_sortDir == "asc" ? "▲" : "▼") : "";
 
-    public void Dispose() => UiState.OnFilterChanged -= HandleUiStateChanged;
+    public void Dispose()
+    {
+        UiState.OnFilterChanged -= HandleUiStateChanged;
+        UiState.OnChange -= HandleChromeChanged;
+    }
 }

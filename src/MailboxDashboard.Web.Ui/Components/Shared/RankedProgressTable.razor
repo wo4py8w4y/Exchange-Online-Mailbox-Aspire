@@ -1,0 +1,52 @@
+@using System.Globalization
+
+@if (Consumers is null || Consumers.Count == 0)
+{
+    <p class="muted">No mailbox storage consumers to display.</p>
+}
+else
+{
+    var items = Consumers.Take(MaxRows).ToList();
+    var maxGb = Math.Max(0.1, items.Max(c => c.TotalGb));
+
+    <div class="ranked-table">
+        <div class="ranked-head">
+            <span>Mailbox</span>
+            <span class="text-right">Storage</span>
+            <span>Quota / Share</span>
+        </div>
+        @foreach (var item in items)
+        {
+            var pct = item.UsagePercent.HasValue
+                ? Math.Clamp(item.UsagePercent.Value, 2, 100)
+                : Math.Clamp((item.TotalGb / maxGb) * 100.0, 2, 100);
+            var barColor = item.HealthStatus switch
+            {
+                "OverQuota" => "linear-gradient(90deg, #f43f5e, #fb7185)",
+                "Critical" => "linear-gradient(90deg, #ef4444, #f97316)",
+                "Warning" => "linear-gradient(90deg, #f59e0b, #fbbf24)",
+                _ => "linear-gradient(90deg, #2563eb, #38bdf8)"
+            };
+            <a class="ranked-row" href="mailbox/@item.ExchangeGuid">
+                <div class="ranked-name">
+                    <strong>@item.DisplayName</strong>
+                    <span class="muted mono">@item.PrimarySmtpAddress</span>
+                </div>
+                <div class="text-right mono" style="font-weight:700;">@item.TotalGb.ToString("N1") GB</div>
+                <div class="ranked-bar-cell">
+                    <span class="mono muted" style="min-width:44px; text-align:right;">
+                        @(item.UsagePercent.HasValue ? $"{item.UsagePercent.Value:F0}%" : "Unl.")
+                    </span>
+                    <div class="bar-track" style="flex:1; height:8px;">
+                        <div class="bar-fill" style="width:@pct.ToString("F0", CultureInfo.InvariantCulture)%; background:@barColor;"></div>
+                    </div>
+                </div>
+            </a>
+        }
+    </div>
+}
+
+@code {
+    [Parameter] public IReadOnlyList<TopConsumerDto>? Consumers { get; set; }
+    [Parameter] public int MaxRows { get; set; } = 6;
+}

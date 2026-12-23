@@ -140,6 +140,38 @@ public sealed class MailboxApiClient(HttpClient httpClient) : IMailboxDashboardC
             ?? throw new InvalidOperationException("Failed to parse import result.");
     }
 
+    public async Task<AppConfigurationDto> GetConfigurationAsync(CancellationToken ct = default)
+        => await httpClient.GetFromJsonAsync<AppConfigurationDto>("/api/v1/config", ct)
+           ?? throw new InvalidOperationException("Failed to load configuration.");
+
+    public async Task<AppConfigurationDto> UpdateConfigurationAsync(UpdateConfigurationRequest request, CancellationToken ct = default)
+    {
+        var response = await httpClient.PutAsJsonAsync("/api/v1/config", request, ct);
+        if (!response.IsSuccessStatusCode)
+        {
+            var err = await response.Content.ReadAsStringAsync(ct);
+            throw new InvalidOperationException($"Save failed ({(int)response.StatusCode}): {err}");
+        }
+        return await response.Content.ReadFromJsonAsync<AppConfigurationDto>(ct)
+            ?? throw new InvalidOperationException("Failed to parse updated configuration.");
+    }
+
+    public async Task<RawConfigFileDto> GetRawConfigFileAsync(CancellationToken ct = default)
+        => await httpClient.GetFromJsonAsync<RawConfigFileDto>("/api/v1/config/raw", ct)
+           ?? throw new InvalidOperationException("Failed to load raw config file.");
+
+    public async Task<AppConfigurationDto> SaveRawConfigFileAsync(string jsonContent, CancellationToken ct = default)
+    {
+        var response = await httpClient.PutAsJsonAsync("/api/v1/config/raw", new SaveRawConfigFileRequest(jsonContent), ct);
+        if (!response.IsSuccessStatusCode)
+        {
+            var err = await response.Content.ReadAsStringAsync(ct);
+            throw new InvalidOperationException($"Raw config save failed ({(int)response.StatusCode}): {err}");
+        }
+        return await response.Content.ReadFromJsonAsync<AppConfigurationDto>(ct)
+            ?? throw new InvalidOperationException("Failed to parse updated configuration.");
+    }
+
     private static string BuildUrl(string path, params (string Key, string? Value)[] parameters)
     {
         var parts = parameters

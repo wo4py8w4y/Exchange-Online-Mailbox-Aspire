@@ -338,3 +338,59 @@ public sealed record CollectorReadinessDto(
     bool IsConfigured,
     string Summary,
     IReadOnlyList<string> Requirements);
+
+public sealed record GraphConfigDto(
+    string TenantId,
+    string ClientId,
+    bool HasClientSecret,
+    string CertificatePath,
+    bool HasCertificatePassword,
+    string MappingCsvPath,
+    string UsagePeriod,
+    bool IncludeUserPurpose);
+
+public sealed record AppConfigurationDto(
+    string ConfigFilePath,
+    string ResolvedConfigFilePath,
+    bool ConfigFileExists,
+    DateTimeOffset? LastSavedUtc,
+    bool RestartRequiredForStorageChange,
+    string StorageMode,
+    string SqlitePath,
+    MailboxDashboard.Core.Options.ThresholdOptions Thresholds,
+    MailboxDashboard.Core.Options.MonitoringOptions Monitoring,
+    MailboxDashboard.Core.Options.CollectionOptions Collection,
+    GraphConfigDto Graph,
+    MailboxDashboard.Core.Options.ExchangeOnlineOptions ExchangeOnline,
+    MailboxDashboard.Core.Options.NotificationOptions Notifications,
+    MailboxDashboard.Core.Options.DashboardVisualizationOptions Visualizations);
+
+public sealed record UpdateConfigurationRequest(
+    string? ConfigFilePath,
+    string StorageMode,
+    string SqlitePath,
+    MailboxDashboard.Core.Options.ThresholdOptions Thresholds,
+    MailboxDashboard.Core.Options.MonitoringOptions Monitoring,
+    MailboxDashboard.Core.Options.CollectionOptions Collection,
+    string GraphTenantId,
+    string GraphClientId,
+    string? GraphNewClientSecret,
+    bool GraphClearClientSecret,
+    string GraphCertificatePath,
+    string? GraphNewCertificatePassword,
+    bool GraphClearCertificatePassword,
+    string GraphMappingCsvPath,
+    string GraphUsagePeriod,
+    bool GraphIncludeUserPurpose,
+    MailboxDashboard.Core.Options.ExchangeOnlineOptions ExchangeOnline,
+    MailboxDashboard.Core.Options.NotificationOptions Notifications,
+    MailboxDashboard.Core.Options.DashboardVisualizationOptions Visualizations);
+
+public sealed record RawConfigFileDto(
+    string ConfigFilePath,
+    string ResolvedConfigFilePath,
+    bool Exists,
+    string JsonContent);
+
+public sealed record SaveRawConfigFileRequest(string JsonContent);
+
