@@ -20,6 +20,7 @@ public static class InfrastructureServiceExtensions
         builder.Services.AddScoped<IMailboxCollector, MicrosoftGraphMailboxCollector>();
         builder.Services.AddScoped<IMailboxCollector, ExchangeOnlinePowerShellCollector>();
 
+        builder.Services.AddSingleton<RuntimeConfigService>();
         builder.Services.AddScoped<AlertNotificationService>();
         builder.Services.AddScoped<CollectionOrchestrator>();
         builder.Services.AddScoped<MailboxQueryService>();

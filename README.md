@@ -35,13 +35,32 @@ A distributed, observable **.NET 10 + Microsoft Aspire 13.6.5** re-architecture 
 | `src/MailboxDashboard.AppHost` | Microsoft Aspire AppHost orchestrating PostgreSQL, Redis, API, Collector Worker, and Blazor Web Frontend (plus `--UseSqliteFallback=true` for containerless local development). |
 | `src/MailboxDashboard.ServiceDefaults` | OpenTelemetry logging, distributed tracing (`MailboxDashboard.Collector`), custom collection metrics, health checks (`/health`, `/alive`), service discovery, and HTTP resilience. |
 | `src/MailboxDashboard.Core` | Domain entities keyed durably on `ExchangeGuid`, API contracts, `ScopeEvaluationEngine` (`*`, `?`, `re:`), `MailboxValidationEngine`, `ReportBuilder` (CSV/JSON + SHA-256), and `LegacyJsonMapper`. |
-| `src/MailboxDashboard.Infrastructure` | Dual-provider `MailboxDbContext` (PostgreSQL + SQLite), `DemoDataMailboxCollector`, `MicrosoftGraphMailboxCollector`, `ExchangeOnlinePowerShellCollector`, `AlertNotificationService`, `CollectionOrchestrator`, and `MailboxQueryService`. |
-| `src/MailboxDashboard.ApiService` | RESTful Minimal API (`/api/v1/*`) with Redis distributed caching, OpenAPI, on-demand collection triggers, validation/repair, and report exports. |
+| `src/MailboxDashboard.Infrastructure` | Dual-provider `MailboxDbContext` (PostgreSQL + SQLite), `RuntimeConfigService` (live-reloading JSON override persistence), `DemoDataMailboxCollector`, `MicrosoftGraphMailboxCollector`, `ExchangeOnlinePowerShellCollector`, `AlertNotificationService`, `CollectionOrchestrator`, and `MailboxQueryService`. |
+| `src/MailboxDashboard.ApiService` | RESTful Minimal API (`/api/v1/*`) with Redis distributed caching, OpenAPI, runtime configuration API (`/api/v1/config`, `/api/v1/config/raw`), on-demand collection triggers, validation/repair, and report exports. |
 | `src/MailboxDashboard.CollectorWorker` | Background worker running scheduled mailbox collections and emitting OpenTelemetry metrics & traces into the Aspire Dashboard. |
 | `src/MailboxDashboard.Web` | Blazor Interactive Server **Exchange Control Center** Aspire frontend referencing `MailboxDashboard.Web.Ui`. |
-| `src/MailboxDashboard.Web.Ui` | Shared Razor Class Library containing all Exchange Control Center pages, SVG charts, themes, and UI state. |
+| `src/MailboxDashboard.Web.Ui` | Shared Razor Class Library containing all Exchange Control Center pages (including `/config`), Executive M365 & Neon SVG visualizations, draggable permission mind map, themes, and UI state. |
 | `src/MailboxDashboard.Standalone` | Self-contained all-in-one host (`MailboxDashboard.exe`) bundling Blazor UI + Minimal API + Background Collector + SQLite/PostgreSQL + Windows Service support for easy single-machine distribution. |
 | `tests/MailboxDashboard.Tests` | xUnit unit and end-to-end API integration tests. |
+
+---
+
+## Dashboard Features
+
+### Configuration Page (`/config`) & Live Config Persistence
+Manage application settings directly from the browser without editing files manually:
+- **Visualizations & Layout**: Switch between **Executive M365 Operations** (6-card KPI strip, area/line storage trend, health disposition donut, 7-day grouped bars, ranked progress table, and compliance/service health panel), **Neon Analytics (Classic)** (4-card neon strip, concentric rings, vertical quota tube, Sankey governance flow, polar activity wheel, and hexagon cluster), or a **Custom Mix** choosing each widget's visualization type individually.
+- **Auth & Collectors**: Configure Microsoft Graph (`TenantId`, `ClientId`, masked `ClientSecret`, PFX `CertificatePassword`, `UsagePeriod`) and Exchange Online PowerShell (`Certificate` or `Delegated` mode, `Organization`, `AppId`, `CertificateThumbprint`, `UserPrincipalName`, timeout). Stored secrets are never echoed back to the browser and can be preserved or cleared explicitly.
+- **Paths & Storage**: Change the override config file path, storage mode (`Auto`, `Sqlite`, `Postgres`), SQLite database path, Graph certificate & mapping CSV paths, PowerShell executable, collector script path, and EXO mailboxes CSV path.
+- **Thresholds & Alerts**: Adjust warning/critical percentage thresholds, stale-data window, scheduled collection interval, alert email sender/recipients, and synthetic demo generator options.
+- **Config File (JSON)**: Inspect, validate, edit, revert, or download the raw `mailbox-dashboard.config.json` override file.
+- **Live Reload**: Saving writes `mailbox-dashboard.config.json` atomically and reloads `IConfiguration` immediately (`IOptionsSnapshot<MailboxDashboardOptions>`). Changes to `StorageMode` or `SqlitePath` display a restart-recommended notice.
+- **REST API**: `GET /api/v1/config`, `PUT /api/v1/config`, `GET /api/v1/config/raw`, and `PUT /api/v1/config/raw`.
+
+### Draggable Shared Mailbox Permission Canvas (`/permissions`)
+- **Free Node Repositioning**: Drag the central mailbox/user hub, Tier-1 delegate/mailbox cards, or expanded Tier-2 nodes anywhere on the SVG canvas. Connected Bézier curves and midpoint permission pills (`Full Access`, `Send As`, `Send on Behalf`, `Read`) re-route dynamically in real time.
+- **Canvas Controls**: Background drag-to-pan, scroll-wheel zoom, **Snap** (16px grid alignment), **Reset Layout**, and automatic `localStorage` persistence per map focus.
+- **Export**: Download standalone **SVG** or high-DPI **PNG** capturing your exact repositioned layout.
 
 ---
 
@@ -106,11 +125,12 @@ Faithfully implements the least-privileged Graph collector pattern from the refe
 - Refuses concealed usage-report identities rather than guessing.
 - Marks Exchange-only fields (`ArchiveSizeGB`, `ArchiveItemCount`, `LastLogonTime`, `Permissions`, `Retention`, `LicenseRequired`) in `UnavailableFields` metadata so the UI displays **Unavailable** instead of misleading zeroes.
 
-Configure via `dotnet user-secrets` or environment variables:
+Configure via the **`/config`** page (persisted to `mailbox-dashboard.config.json`), `dotnet user-secrets`, or environment variables:
 
 ```json
 {
   "MailboxDashboard": {
+    "ConfigFilePath": "mailbox-dashboard.config.json",
     "Collection": { "DefaultCollector": "MicrosoftGraph" },
     "Graph": {
       "TenantId": "<tenant-id>",
@@ -118,6 +138,19 @@ Configure via `dotnet user-secrets` or environment variables:
       "ClientSecret": "<client-secret>",
       "MappingCsvPath": "config/graph-mailbox-mapping.csv",
       "UsagePeriod": "D7"
+    },
+    "Visualizations": {
+      "LayoutPreset": "Executive",
+      "TenantDisplayName": "Contoso Enterprise",
+      "KpiStripStyle": "Executive6",
+      "HealthChartType": "Donut",
+      "StorageTrendChartType": "AreaLine",
+      "SecondaryTrendChartType": "GroupedBars",
+      "QuotaChartType": "HorizontalBars",
+      "TopConsumersChartType": "RankedTable",
+      "ActivityChartType": "ExecutivePanel",
+      "DefaultPermissionsView": "mindmap",
+      "ShowMailboxTableOnOverview": true
     }
   }
 }

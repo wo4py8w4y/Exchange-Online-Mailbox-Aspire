@@ -4,6 +4,7 @@ public sealed class MailboxDashboardOptions
 {
     public const string SectionName = "MailboxDashboard";
 
+    public string ConfigFilePath { get; set; } = "mailbox-dashboard.config.json";
     public string StorageMode { get; set; } = "Auto"; // Auto | Postgres | Sqlite
     public string SqlitePath { get; set; } = "data/mailbox-dashboard.db";
     public ThresholdOptions Thresholds { get; set; } = new();
@@ -12,6 +13,7 @@ public sealed class MailboxDashboardOptions
     public GraphCollectorOptions Graph { get; set; } = new();
     public ExchangeOnlineOptions ExchangeOnline { get; set; } = new();
     public NotificationOptions Notifications { get; set; } = new();
+    public DashboardVisualizationOptions Visualizations { get; set; } = new();
 }
 
 public sealed class ThresholdOptions
@@ -69,3 +71,19 @@ public sealed class NotificationOptions
     public string SenderMailbox { get; set; } = string.Empty;
     public List<string> Recipients { get; set; } = [];
 }
+
+public sealed class DashboardVisualizationOptions
+{
+    public string LayoutPreset { get; set; } = "Executive"; // Executive | Neon | Custom
+    public string TenantDisplayName { get; set; } = "Contoso Enterprise";
+    public string KpiStripStyle { get; set; } = "Executive6"; // Executive6 | Neon4
+    public string HealthChartType { get; set; } = "Donut"; // Donut | ConcentricRings | HorizontalBars
+    public string StorageTrendChartType { get; set; } = "AreaLine"; // AreaLine | GroupedBars
+    public string SecondaryTrendChartType { get; set; } = "GroupedBars"; // GroupedBars | AreaLine | Hidden
+    public string QuotaChartType { get; set; } = "HorizontalBars"; // HorizontalBars | QuotaTube
+    public string TopConsumersChartType { get; set; } = "RankedTable"; // RankedTable | HexCluster
+    public string ActivityChartType { get; set; } = "ExecutivePanel"; // ExecutivePanel | SankeyAndWheel
+    public string DefaultPermissionsView { get; set; } = "mindmap"; // mindmap | circular | simple | table
+    public bool ShowMailboxTableOnOverview { get; set; } = true;
+}
+

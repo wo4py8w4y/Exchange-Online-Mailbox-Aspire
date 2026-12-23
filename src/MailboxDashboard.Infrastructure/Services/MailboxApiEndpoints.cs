@@ -218,6 +218,49 @@ public static class MailboxApiEndpoints
             }
         }).WithName("ImportLegacyJson");
 
+        api.MapGet("/config", (RuntimeConfigService configService) =>
+        {
+            return Results.Ok(configService.GetConfiguration());
+        }).WithName("GetConfiguration");
+
+        api.MapPut("/config", async (
+            UpdateConfigurationRequest request,
+            RuntimeConfigService configService,
+            CancellationToken ct) =>
+        {
+            try
+            {
+                var updated = await configService.UpdateConfigurationAsync(request, ct);
+                return Results.Ok(updated);
+            }
+            catch (ArgumentException ex)
+            {
+                return Results.BadRequest(new { error = ex.Message });
+            }
+        }).WithName("UpdateConfiguration");
+
+        api.MapGet("/config/raw", async (RuntimeConfigService configService, CancellationToken ct) =>
+        {
+            var raw = await configService.GetRawConfigFileAsync(ct);
+            return Results.Ok(raw);
+        }).WithName("GetRawConfigFile");
+
+        api.MapPut("/config/raw", async (
+            SaveRawConfigFileRequest request,
+            RuntimeConfigService configService,
+            CancellationToken ct) =>
+        {
+            try
+            {
+                var updated = await configService.SaveRawConfigFileAsync(request.JsonContent, ct);
+                return Results.Ok(updated);
+            }
+            catch (ArgumentException ex)
+            {
+                return Results.BadRequest(new { error = ex.Message });
+            }
+        }).WithName("SaveRawConfigFile");
+
         return api;
     }
 }

@@ -14,7 +14,7 @@ namespace MailboxDashboard.Infrastructure.Collectors;
 /// embedded ExchangeOnlineManagement collector script via pwsh and ingests the structured JSON output.
 /// </summary>
 public sealed class ExchangeOnlinePowerShellCollector(
-    IOptions<MailboxDashboardOptions> options,
+    IOptionsSnapshot<MailboxDashboardOptions> options,
     ILogger<ExchangeOnlinePowerShellCollector> logger) : IMailboxCollector
 {
     public CollectorKind Kind => CollectorKind.ExchangeOnlinePowerShell;

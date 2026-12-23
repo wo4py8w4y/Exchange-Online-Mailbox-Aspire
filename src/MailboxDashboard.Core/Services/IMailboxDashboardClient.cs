@@ -32,4 +32,8 @@ public interface IMailboxDashboardClient
     Task<ValidationReportDto> RepairDataAsync(bool cull = false, CancellationToken ct = default);
     Task<DataExportResultDto> ExportReportAsync(string reportType, string format = "csv", string? scope = null, CancellationToken ct = default);
     Task<LegacyImportResultDto> ImportLegacyJsonAsync(string jsonContent, CancellationToken ct = default);
+    Task<AppConfigurationDto> GetConfigurationAsync(CancellationToken ct = default);
+    Task<AppConfigurationDto> UpdateConfigurationAsync(UpdateConfigurationRequest request, CancellationToken ct = default);
+    Task<RawConfigFileDto> GetRawConfigFileAsync(CancellationToken ct = default);
+    Task<AppConfigurationDto> SaveRawConfigFileAsync(string jsonContent, CancellationToken ct = default);
 }

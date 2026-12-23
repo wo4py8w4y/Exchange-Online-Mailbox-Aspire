@@ -58,6 +58,11 @@
             <span id="@($"{_viewportId}-zoom")" class="mono muted" style="min-width:42px; text-align:center;">100%</span>
             <button type="button" class="btn btn-sm" @onclick="ZoomInAsync" title="Zoom in">+</button>
             <button type="button" class="btn btn-sm" @onclick="ResetZoomAsync" title="Reset pan and zoom">Fit</button>
+            <label class="perm-check" title="Snap dragged nodes to a 16px grid" style="font-size:12px;">
+                <input type="checkbox" checked="@_snapToGrid" @onchange="OnSnapChangedAsync" />
+                <span>Snap</span>
+            </label>
+            <button type="button" class="btn btn-sm" @onclick="ResetNodePositionsAsync" title="Reset all dragged node positions to auto-layout">Reset Layout</button>
             <button type="button" class="btn btn-sm" @onclick="ExportSvgAsync" title="Download standalone SVG">SVG</button>
             <button type="button" class="btn btn-sm btn-primary" @onclick="ExportPngAsync" title="Download high-DPI PNG">PNG</button>
         </div>
@@ -114,12 +119,15 @@
     private readonly string _viewportId = $"mm-vp-{Guid.NewGuid():N}";
     private readonly string _svgId = $"mm-svg-{Guid.NewGuid():N}";
 
-    private string _focusType = "principal";
+    private string _focusType = "mailbox";
     private string _selectedPrincipal = string.Empty;
     private string _selectedMailboxGuid = string.Empty;
     private string _highlightQuery = string.Empty;
+    private bool _snapToGrid;
     private readonly HashSet<string> _expandedKeys = new(StringComparer.OrdinalIgnoreCase);
     private SelectedNodeInfo? _selectedNode;
+
+    private string CurrentLayoutKey => $"{_focusType}:{(_focusType == "mailbox" ? _selectedMailboxGuid : _selectedPrincipal)}";
 
     private List<PrincipalSummary> _principals = [];
     private List<MailboxSummaryItem> _mailboxes = [];
@@ -171,7 +179,7 @@
         {
             try
             {
-                await JS.InvokeVoidAsync("mailboxDashboard.initMindMap", _viewportId);
+                await JS.InvokeVoidAsync("mailboxDashboard.initMindMap", _viewportId, _svgId, CurrentLayoutKey, _snapToGrid);
             }
             catch
             {
@@ -179,6 +187,15 @@
             }
         }
     }
+
+    private Task OnSnapChangedAsync(ChangeEventArgs e)
+    {
+        _snapToGrid = e.Value is bool b && b;
+        return JS.InvokeVoidAsync("mailboxDashboard.setMindMapSnap", _viewportId, _snapToGrid).AsTask();
+    }
+
+    private Task ResetNodePositionsAsync()
+        => JS.InvokeVoidAsync("mailboxDashboard.resetMindMapNodes", _viewportId, _svgId, CurrentLayoutKey).AsTask();
 
     private void OnFocusTypeChanged(ChangeEventArgs e)
     {
@@ -477,11 +494,16 @@
         DrawExpandableSide(builder, rightBranches, isRight: true, cx, cy, centerW, rightT1X, t1W, t1H, t1Gap, t2W, t2H, t2Gap, height, rightH, hasQuery, Matches);
         DrawExpandableSide(builder, leftBranches, isRight: false, cx, cy, centerW, leftT1X, t1W, t1H, t1Gap, t2W, t2H, t2Gap, height, leftH, hasQuery, Matches);
 
-        // Central hub node
+        // Central hub node (draggable)
         var hubX = cx - centerW / 2.0;
         var hubY = cy - centerH / 2.0;
         builder.OpenElement(40, "g");
-        builder.AddAttribute(41, "class", "mm-hub");
+        builder.AddAttribute(41, "class", "mm-hub mm-draggable");
+        builder.AddAttribute(411, "data-node-id", "hub");
+        builder.AddAttribute(412, "data-base-x", F(hubX));
+        builder.AddAttribute(413, "data-base-y", F(hubY));
+        builder.AddAttribute(414, "data-node-w", F(centerW));
+        builder.AddAttribute(415, "data-node-h", F(centerH));
 
         builder.OpenElement(42, "rect");
         builder.AddAttribute(43, "x", F(hubX - 6));
@@ -598,7 +620,7 @@
         builder.AddAttribute(121, "class", "mindmap-footer");
         builder.OpenElement(122, "span");
         builder.AddAttribute(123, "class", "muted");
-        builder.AddContent(124, "Drag canvas to pan · Scroll wheel to zoom · Click any branch node (or its +N pill) to expand shared access in-place · Export SVG/PNG.");
+        builder.AddContent(124, "Drag any node to reposition on canvas · Drag background to pan · Scroll to zoom · Click node to select/expand · Layout auto-saves.");
         builder.CloseElement();
         builder.OpenElement(125, "span");
         builder.AddAttribute(126, "class", "mono muted");
@@ -654,6 +676,8 @@
             // Tier-1 Bézier branch
             builder.OpenElement(200, "path");
             builder.AddAttribute(201, "class", hasQuery && !branchMatch ? "mm-edge is-dimmed" : "mm-edge");
+            builder.AddAttribute(2011, "data-from-node", "hub");
+            builder.AddAttribute(2012, "data-to-node", branch.Key);
             builder.AddAttribute(202, "d", $"M {F(sx)} {F(sy)} C {F(c1X)} {F(sy)}, {F(c2X)} {F(ey)}, {F(ex)} {F(ey)}");
             builder.AddAttribute(203, "fill", "none");
             builder.AddAttribute(204, "stroke", color);
@@ -667,6 +691,10 @@
             var pillW = Math.Max(66, label.Length * 6.3 + 14);
             builder.OpenElement(207, "g");
             builder.AddAttribute(208, "class", hasQuery && !branchMatch ? "mm-edge is-dimmed" : "mm-edge");
+            builder.AddAttribute(2081, "data-pill-from", "hub");
+            builder.AddAttribute(2082, "data-pill-to", branch.Key);
+            builder.AddAttribute(2083, "data-pill-mx", F(mx));
+            builder.AddAttribute(2084, "data-pill-my", F(my));
             builder.OpenElement(209, "rect");
             builder.AddAttribute(210, "x", F(mx - pillW / 2.0));
             builder.AddAttribute(211, "y", F(my - 9.5));
@@ -708,6 +736,8 @@
 
                     builder.OpenElement(240, "path");
                     builder.AddAttribute(241, "class", hasQuery && !childMatch ? "mm-edge is-dimmed" : "mm-edge");
+                    builder.AddAttribute(2411, "data-from-node", branch.Key);
+                    builder.AddAttribute(2412, "data-to-node", child.Key);
                     builder.AddAttribute(242, "d", $"M {F(csx)} {F(ny)} C {F(cmid)} {F(ny)}, {F(cmid)} {F(cY)}, {F(cex)} {F(cY)}");
                     builder.AddAttribute(243, "fill", "none");
                     builder.AddAttribute(244, "stroke", cColor);
@@ -717,9 +747,14 @@
                     builder.CloseElement();
 
                     var localChild = child;
-                    var childCss = hasQuery ? (childMatch ? "mm-node is-match" : "mm-node is-dimmed") : "mm-node";
+                    var childCss = (hasQuery ? (childMatch ? "mm-node is-match" : "mm-node is-dimmed") : "mm-node") + " mm-draggable";
                     builder.OpenElement(250, "g");
                     builder.AddAttribute(251, "class", childCss);
+                    builder.AddAttribute(2511, "data-node-id", child.Key);
+                    builder.AddAttribute(2512, "data-base-x", F(t2X));
+                    builder.AddAttribute(2513, "data-base-y", F(cY - t2H / 2.0));
+                    builder.AddAttribute(2514, "data-node-w", F(t2W));
+                    builder.AddAttribute(2515, "data-node-h", F(t2H));
                     builder.AddAttribute(252, "onclick", EventCallback.Factory.Create(this, () => SelectTier2(localChild)));
 
                     builder.OpenElement(253, "rect");
@@ -756,11 +791,16 @@
                 }
             }
 
-            // Tier-1 Node Card
+            // Tier-1 Node Card (draggable)
             var localBranch = branch;
-            var nodeCss = hasQuery ? (branchMatch ? "mm-node is-match" : "mm-node is-dimmed") : "mm-node";
+            var nodeCss = (hasQuery ? (branchMatch ? "mm-node is-match" : "mm-node is-dimmed") : "mm-node") + " mm-draggable";
             builder.OpenElement(280, "g");
             builder.AddAttribute(281, "class", nodeCss);
+            builder.AddAttribute(2811, "data-node-id", branch.Key);
+            builder.AddAttribute(2812, "data-base-x", F(t1X));
+            builder.AddAttribute(2813, "data-base-y", F(rectY));
+            builder.AddAttribute(2814, "data-node-w", F(t1W));
+            builder.AddAttribute(2815, "data-node-h", F(t1H));
             builder.AddAttribute(282, "onclick", EventCallback.Factory.Create(this, () => ToggleExpand(localBranch)));
 
             builder.OpenElement(283, "title");
