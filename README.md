@@ -160,4 +160,4 @@ Configure via the **`/config`** page (persisted to `mailbox-dashboard.config.jso
 Runs PowerShell 7 (`pwsh`) with `ExchangeOnlineManagement` (`Exchange.ManageAsApp` certificate auth or delegated sign-in) for full live Exchange statistics, archive sizes, delegation permissions, MRM holds, and `SKUAssigned` licensing compliance.
 
 ### Legacy Reference Repo Compatibility (`data.json` / `history.json`)
-Visit **Reports & Backups** (`/reports`) in the Blazor UI (or `POST /api/v1/data/import` / `GET /api/v1/data/export/legacy-data`) to import existing `data.json` or `history.json` files from the original PowerShell `Exchange-Online-Mailbox-Status-Dashboard` or export SHA-256 verified snapshots.
+Visit **Reports & Backups** (`/reports`) in the Blazor UI (or `POST /api/v1/data/import` / `GET /api/v1/data/export/legacy-data`) to import existing `data.json` or `history.json` files from the original PowerShell `Exchange-Online-Mailbox-Status-Dashboard` or export SHA-256 verified snapshots giving compatibility with previous versions of Exchange Dashboard Collectors.
